@@ -217,7 +217,8 @@ class AppHandler(BaseHTTPRequestHandler):
             return self.send_json(search_process_samples(query))
         if method in {"POST", "PUT"} and path == "/api/process-records":
             status = 201 if method == "POST" else 200
-            return self.send_json(save_process_record(self.read_json()), status=status)
+            record = save_process_record(self.read_json(), update=method == "PUT")
+            return self.send_json(record, status=status)
 
         if method == "GET" and path == "/api/test-data":
             return self.send_json(get_test_data(query))

@@ -1,11 +1,12 @@
 import type { Sample } from "./sample";
 
-export type ProcessStage = "发料" | "光刻" | "检测" | "刻蚀" | "镀膜" | "湿法" | "MBE";
+export type ProcessStage = "发料" | "光刻" | "检测" | "刻蚀" | "镀膜" | "湿法" | "氧化" | "MBE";
 
 export type ProcessRecordStatus = "draft" | "submitted";
 
 export type ProcessRecord = {
   id: number;
+  sample_step_id: number | null;
   stage: ProcessStage;
   layer_name: string;
   record_no: number;
@@ -34,6 +35,7 @@ export type ProcessRecord = {
 export type ProcessRecordPayload = {
   id?: number;
   sample_id: number;
+  sample_step_id?: number;
   stage: ProcessStage;
   layer_name?: string;
   record_no?: number;
@@ -47,5 +49,10 @@ export type ProcessRecordPayload = {
 
 export type ProcessSampleLookupResponse = {
   sample: Sample;
+  sample_step_id: number | null;
+  layer_name: string;
+  step_sequence_no: number | null;
+  record_no: number;
+  legacy_records?: ProcessRecord[];
   record: ProcessRecord | null;
 };

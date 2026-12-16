@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Regression smoke test for the SQCCLIMS backend.
 
-Boots the server against a throwaway temp data directory (so the real
-database is never touched), waits until it answers, exercises the key
-read endpoints plus one create round-trip, then shuts the server down.
+Runs the server against throwaway temp directories for the default API
+checks and an authenticated MES workflow. Never uses the lab database.
 
 This is the loop's green-light oracle during the repo restructure: run it
 before any change to capture a baseline, and after every change to prove
@@ -28,9 +27,12 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from pathlib import Path
+from threading import Barrier
 
 HERE = Path(__file__).resolve().parent
 APP_ROOT = HERE.parent  # the SQCCLIMS app dir that contains server.py / app/
@@ -352,7 +354,136 @@ def check_artifacts_view() -> tuple[list[str], list[str]]:
     return passes, failures
 
 
-def wait_until_ready(base: str, proc: subprocess.Popen, timeout: float = 25.0) -> None:
+def upload_fixture(url, fields, filename, data):
+    boundary = "sqcclims-smoke-boundary"
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'
+             for key, value in fields.items()]
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="{filename}"'
+                 f'\r\nContent-Type: text/csv\r\n\r\n{data}\r\n--{boundary}--\r\n')
+    req = urllib.request.Request(url, data="".join(parts).encode(), method="POST",
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=10) as response:
+        return json.loads(response.read())
+
+
+def check_reparse_and_recovery(base, root, passes, failures):
+    _, sample = http_post(base + "/api/samples", {
+        "sample_code": "TRACE", "name": "trace", "category": "demo", "batch": "01",
+    })
+    sid = json.loads(sample)["id"]
+    _, raw = http_post(base + "/api/raw-data", {
+        "sample_id": sid, "raw_data_name": "test", "data_type": "resistance",
+    })
+    rid = json.loads(raw)["id"]
+    path = f"{base}/api/raw-data/{rid}"
+    csv = "\n".join([",".join(["A1"] + [str(i) for i in range(12)])] +
+                    [",".join([f"R{i}"] + ["12.5"] * 12) for i in range(12)])
+    upload_fixture(path + "/files", {}, "points.csv", csv)
+
+    # Same file twice, then a separate file containing the same values.
+    for index, expected in enumerate((144, 144, 288)):
+        if index == 2:
+            upload_fixture(path + "/files", {}, "next.csv", csv)
+        http_post(path + "/parse", {})
+        _, body = http_post(base + "/api/process", {"method": "stats", "sample_id": sid})
+        result = json.loads(json.loads(body)["result_json"])
+        if (result["source_count"] != expected or len(result["parsed_data_ids"]) != expected // 144
+                or result["unverified_batch_ids"]):
+            failures.append(f"parse round {index + 1}: {result}")
+            return
+    _, batches = http_get(base + f"/api/parsed-data?raw_data_id={rid}")
+    _, jobs = http_get(base + f"/api/processing-jobs?raw_data_id={rid}")
+    versions = {row["id"]: row["parser_version"] for row in json.loads(batches)}
+    all_jobs = json.loads(jobs)
+    if (len(versions) != 3 or len(all_jobs) != 3 or
+            any(versions[j["parsed_data_id"]] != j["script_version"] for j in all_jobs)):
+        failures.append("missing parse history or inconsistent parser versions")
+        return
+    passes.append("same file reparse counted once, independent file retained, job versions match")
+
+    _, other_raw = http_post(base + "/api/raw-data", {
+        "sample_id": sid, "raw_data_name": "single", "data_type": "generic_file",
+    })
+    single = upload_fixture(base + f"/api/raw-data/{json.loads(other_raw)['id']}/files",
+                            {}, "single.csv", "test,3")
+    file_id = single["files"][0]["id"]
+    _, removed = http_delete(base + f"/api/raw-data-files/{file_id}")
+    if json.loads(removed)["deleted_file_id"] != file_id:
+        failures.append("unexpected single-file delete response")
+        return
+    passes.append("verified single-file cleanup")
+
+    fields = {"sample_id": sid}
+    perf = upload_fixture(base + "/api/performance-datasets", dict(fields, dataset_name="demo"),
+                          "perf.csv", "value,1")
+    char = upload_fixture(base + "/api/characterization-files", fields, "sample.csv", "value,2")
+    manifest = root / "archive" / "manifest.jsonl"
+    offline = manifest.with_suffix(".offline")
+    manifest.rename(offline)
+    try:
+        try:
+            http_delete(base + f"/api/samples/{sid}")
+            failures.append("sample delete succeeded without a verified archive")
+            return
+        except urllib.error.HTTPError as error:
+            if error.code != 409:
+                raise
+    finally:
+        offline.rename(manifest)
+    for route in (f"performance-datasets/{perf['id']}", f"characterization-files/{char['ids'][0]}",
+                  f"raw-data/{rid}", f"samples/{sid}"):
+        http_delete(base + "/api/" + route)
+    passes.append("missing archive blocks deletion; restored manifest permits verified cleanup")
+
+
+def check_template_checkpoint(base, passes, failures):
+    _, response = http_get(base + "/api/mes-route-templates/by-project?project_code=JJtest")
+    step_id = json.loads(response)["layers"][0]["steps"][0]["id"]
+    _, changed = http_delete(base + f"/api/mes-route-steps/{step_id}")
+    if any(step["id"] == step_id for layer in json.loads(changed)["layers"]
+           for step in layer["steps"]):
+        failures.append("template step still present after removal")
+    else:
+        passes.append("template step removal on disposable database")
+
+
+def check_test_data_identity(base, passes, failures):
+    """A shared project code must never silently assign a test to the first sample."""
+    sample = {"sample_code": "SHARED", "name": "identity", "category": "test"}
+    _, first_body = http_post(base + "/api/samples", dict(sample, batch="01"))
+    first = json.loads(first_body)
+    data = {"sample_code": "SHARED", "test_name": "test", "metric_name": "score",
+            "numeric_value": 10}
+    status, body = http_post(base + "/api/test-data", data)
+    if status == 201 and json.loads(body)["sample_id"] == first["id"]:
+        passes.append("unique project code still resolves to one sample")
+    else:
+        failures.append("unique project code did not resolve")
+
+    _, second_body = http_post(base + "/api/samples", dict(sample, batch="02"))
+    second = json.loads(second_body)
+    status, body = http_post_status(base + "/api/test-data", data)
+    if status == 400 and "sample_uid" in json.loads(body)["error"]:
+        passes.append("ambiguous project requires an explicit sample")
+    else:
+        failures.append(f"ambiguous project accepted or unclear error: {status} {body}")
+
+    specific = dict(data, sample_uid=second["sample_uid"])
+    conflict = dict(specific, sample_id=first["id"])
+    status, body = http_post(base + "/api/test-data/bulk", {"records": [specific, data, conflict]})
+    response = json.loads(body)
+    errors = response["errors"]
+    _, listed = http_get(base + "/api/test-data?query=SHARED")
+    ids = sorted(row["sample_id"] for row in json.loads(listed))
+    if (status == 201 and response["inserted"] == 1
+            and [e["row"] for e in errors] == [2, 3] and all(e["message"] for e in errors)
+            and ids == sorted([first["id"], second["id"]])):
+        passes.append("bulk import reports rejected rows and stores only the intended samples")
+    else:
+        failures.append(f"unexpected bulk result: {response}, persisted samples: {ids}")
+
+
+def wait_until_ready(url: str, proc: subprocess.Popen, timeout: float = 25.0) -> None:
     deadline = time.time() + timeout
     last_err = None
     while time.time() < deadline:
@@ -360,13 +491,164 @@ def wait_until_ready(base: str, proc: subprocess.Popen, timeout: float = 25.0) -
             out = (proc.stdout.read() if proc.stdout else "") or ""
             raise SystemExit(f"server exited early (code {proc.returncode}):\n{out}")
         try:
-            status, _ = http_get(base + "/api/summary", timeout=2.0)
+            status, _ = http_get(url, timeout=2.0)
             if status == 200:
                 return
         except (urllib.error.URLError, ConnectionError, OSError) as exc:
             last_err = exc
             time.sleep(0.4)
     raise SystemExit(f"server did not become ready within {timeout}s (last: {last_err})")
+
+
+@contextmanager
+def smoke_server(entrypoint: Path, port: int, tmp: str, *, auth: bool):
+    env = dict(os.environ, LIMS_DATA_DIR=tmp, LIMS_ARCHIVE_DIR=str(Path(tmp) / "archive"),
+               LIMS_HOST="127.0.0.1", PORT=str(port), LIMS_ENABLE_MOCK="0" if auth else "1",
+               LIMS_AUTH_ENABLED="1" if auth else "0", LIMS_AUTH_DISABLED="0" if auth else "1",
+               LIMS_API_TOKENS="read:viewer,write:operator,delete:admin")
+    base = f"http://127.0.0.1:{port}"
+    print(f"[smoke] {entrypoint} on {base}, auth={auth}, data={tmp}")
+    proc = subprocess.Popen(
+        [sys.executable, str(entrypoint), "--host", "127.0.0.1", "--port", str(port), "--data-dir", tmp],
+        cwd=str(APP_ROOT), env=env, stdout=subprocess.DEVNULL, stderr=None, text=True,
+    )
+    try:
+        wait_until_ready(base + ("/api/auth/me" if auth else "/api/summary"), proc)
+        yield base
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def check_mes_steps(base, conn, root, passes):
+    """Use real HTTP calls against a temporary, authenticated JJtest database."""
+    def request(path, data=None, role="write", method=None, expect=(200, 201)):
+        req = urllib.request.Request(
+            base + "/api/" + path, method=method,
+            data=None if data is None else json.dumps(data).encode(),
+            headers={"Authorization": "Bearer " + role, "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                status, body = response.status, json.load(response)
+        except urllib.error.HTTPError as exc:
+            status, body = exc.code, json.loads(exc.read())
+        if expect is None:
+            return status
+        if status not in expect:
+            raise AssertionError(f"{path}: {status}, {body}")
+        return body
+
+    def require(ok, label):
+        if not ok:
+            raise AssertionError(label)
+        passes.append(label)
+
+    def sample(batch):
+        return request("samples", dict(sample_code="JJtest", name="smoke", category="demo", batch=batch))
+
+    def query(obj, step):
+        return urllib.parse.urlencode(dict(query=obj["sample_uid"], stage=step["step_name"]))
+
+    def submit(obj, step):
+        return dict(sample_id=obj["id"], sample_step_id=step["id"], stage=step["step_name"],
+                    layer_name=step["layer_name"], status="submitted", details={"notes": "test"})
+
+    def route_for(obj):
+        return request(f"samples/{obj['id']}/mes-route", role="read")
+
+    first = sample("01")
+    sid = first["id"]
+    legacy = request("process-records", dict(sample_id=sid, stage="检测", layer_name="CPW",
+                                             status="submitted"))
+    route = request("mes-sample-routes", {"sample_id": sid})
+    steps = route["steps"]
+    post = "process-records"
+    initial = submit(first, steps[0])
+    request(post, initial, role="read", expect=(403,))
+    request(post, initial, role="unknown", expect=(401,))
+    request(post, {k: v for k, v in initial.items() if k != "sample_step_id"}, expect=(400,))
+    request(post, dict(initial, layer_name="CPW"), expect=(409,))
+    require(route_for(first)["current_sample_step_id"] == steps[0]["id"],
+            "MES rejects missing step, wrong layer and unauthorized submits")
+    draft = request(post, dict(initial, status="draft"))
+    final = dict(initial, id=draft["id"])
+    request(post, final, method="PUT")
+    request(post, final, method="PUT")
+    request(post, dict(final, status="draft"), method="PUT", expect=(409,))
+    require(route_for(first)["current_sample_step_id"] == steps[1]["id"],
+            "MES draft and identical PUT replay complete only one step")
+
+    for step in steps[1:5]:
+        request(post, submit(first, step))
+    q = query(first, steps[5])
+    count = conn.execute("SELECT COUNT(*) FROM mes_step_events").fetchone()[0]
+    for _ in range(2):
+        route_for(first)
+        request("process-records/sample-suggestions?" + q, role="read")
+        lookup = request("process-records/sample-lookup?" + q, role="read")
+    require(lookup["sample_step_id"] == steps[5]["id"] and lookup["record"] is None
+            and lookup["record_no"] == 3 and lookup["legacy_records"][0]["id"] == legacy["id"]
+            and count == conn.execute("SELECT COUNT(*) FROM mes_step_events").fetchone()[0],
+            "MES reads never advance repeated detection or bind legacy records")
+    request(post, dict(submit(first, steps[2]), details={"notes": "changed"}), expect=(409,))
+    request(post, dict(submit(first, steps[5]), id=legacy["id"]), method="PUT", expect=(409,))
+    second = submit(first, steps[5])
+    request(post, second)
+    request(post, second)
+    require(route_for(first)["current_sample_step_id"] == steps[6]["id"],
+            "second CPW detection activates UBM lithography exactly once")
+    for step in steps[6:]:
+        request(post, submit(first, step))
+    require(route_for(first)["status"] == "completed"
+            and any(s["step_name"] == "氧化" for s in steps),
+            "whole JJtest route including oxidation can finish")
+    preview = request(f"samples/{sid}/delete-preview", role="read")
+    require(preview["mes_record_links"] == len(steps), "delete preview includes MES links")
+
+    other = sample("02")
+    second_route = request("mes-sample-routes", {"sample_id": other["id"]})
+    active = second_route["steps"][0]
+    payload = submit(other, active)
+    request(post, dict(payload, sample_step_id=steps[0]["id"]), expect=(409,))
+    request("process-records/sample-lookup?query=JJtest", expect=(400,))
+    advance = f"mes-sample-routes/{second_route['id']}/advance"
+    skip = {"action": "skip", "expected_sample_step_id": active["id"]}
+    request(advance, {"action": "skip"}, expect=(400,))
+    # Simulate a failed event write. The process record and pointer must roll back.
+    conn.execute("""CREATE TRIGGER smoke_rollback BEFORE INSERT ON mes_step_events
+                    WHEN NEW.event_type = 'step_completed'
+                    BEGIN SELECT RAISE(ABORT, 'test rollback'); END""")
+    conn.commit()
+    try:
+        request(post, payload, expect=(409,))
+    finally:
+        conn.execute("DROP TRIGGER smoke_rollback")
+        conn.commit()
+    require(route_for(other)["current_sample_step_id"] == active["id"] and
+            conn.execute("SELECT COUNT(*) FROM process_records WHERE sample_id=?", (other["id"],)).fetchone()[0] == 0,
+            "MES abort rolls back the record, event and route pointer")
+    gate = Barrier(2)
+    def race(path, data):
+        gate.wait(timeout=10)
+        return request(path, data, expect=None)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(race, post, payload), pool.submit(race, advance, skip)]
+        statuses = sorted(job.result() for job in jobs)
+    require(statuses in ([200, 409], [201, 409]) and
+            route_for(other)["current_sample_step_id"] == second_route["steps"][1]["id"],
+            "MES submit versus skip race has one winner")
+    request(advance, skip, expect=(409,))
+    request(f"samples/{sid}", role="write", method="DELETE", expect=(403,))
+    request(f"samples/{sid}", role="delete", method="DELETE")
+    require(not conn.execute("PRAGMA foreign_key_check").fetchall() and
+            conn.execute("SELECT COUNT(*) FROM mes_record_links WHERE sample_step_id=?",
+                         (steps[5]["id"],)).fetchone()[0] == 0 and any((root / "backups").glob("*.db")),
+            "admin delete removes linked steps and preserves referential integrity")
 
 
 def run() -> int:
@@ -377,7 +659,6 @@ def run() -> int:
 
     entrypoint = find_entrypoint(args.server)
     port = args.port or free_port()
-    base = f"http://127.0.0.1:{port}"
 
     failures: list[str] = []
     passes: list[str] = []
@@ -399,31 +680,7 @@ def run() -> int:
     failures.extend(av_failures)
 
     with tempfile.TemporaryDirectory(prefix="sqcclims-smoke-") as tmp:
-        env = dict(os.environ)
-        env["LIMS_DATA_DIR"] = tmp
-        env["LIMS_HOST"] = "127.0.0.1"
-        env["PORT"] = str(port)
-        # Disable auth for the smoke test if the app honours this flag (added
-        # during the restructure); harmless on the pre-restructure server.
-        env["LIMS_AUTH_DISABLED"] = "1"
-
-        print(f"[smoke] entrypoint = {entrypoint}")
-        print(f"[smoke] temp data dir = {tmp}")
-        print(f"[smoke] port = {port}")
-
-        proc = subprocess.Popen(
-            [sys.executable, str(entrypoint),
-             "--host", "127.0.0.1", "--port", str(port), "--data-dir", tmp],
-            cwd=str(APP_ROOT),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            wait_until_ready(base, proc)
-            print("[smoke] server is ready\n")
-
+        with smoke_server(entrypoint, port, tmp, auth=False) as base:
             # 1) Read endpoints --------------------------------------------
             for path in READ_ENDPOINTS:
                 try:
@@ -437,7 +694,7 @@ def run() -> int:
                     failures.append(f"GET {path} raised {type(exc).__name__}: {exc}")
 
             # 2) Create round-trip: a sample -------------------------------
-            created_code = None
+            created_id = None
             try:
                 payload = {
                     "sample_code": "SMOKE",
@@ -468,21 +725,28 @@ def run() -> int:
                 failures.append(f"sample readback raised {type(exc).__name__}: {exc}")
 
             # 3b) 004 Phase 1: Analysis (/api/process) reads the measurements view.
-            # Seed a manual measurement on the sample, run stats, and assert the
-            # persisted result carries source_count (the repointed, view-backed path).
+            # Require both sources in the persisted result, not just a count key.
             if created_id is not None:
                 try:
                     http_post(base + "/api/test-data", {
                         "sample_id": created_id, "test_name": "resistance",
                         "metric_name": "Rs", "numeric_value": "12.5", "unit": "ohm",
                     })
+                    _, raw = http_post(base + "/api/raw-data", {
+                        "sample_id": created_id, "raw_data_name": "smoke", "data_type": "resistance",
+                    })
+                    http_post(base + "/api/parsed-data/mock", {
+                        "raw_data_id": json.loads(raw)["id"], "records": [{"numeric_value": 25}],
+                    })
                     status, body = http_post(base + "/api/process", {
                         "method": "stats", "sample_id": created_id,
                     })
                     result_row = json.loads(body)
                     result = json.loads(result_row.get("result_json", "{}"))
-                    if status in (200, 201) and "source_count" in result:
-                        passes.append("POST /api/process (view-backed Analysis) -> source_count present")
+                    groups = {g["metric_name"]: g["mean"] for g in result.get("groups", [])}
+                    if (status in (200, 201) and result.get("source_count") == 2
+                            and groups == {"Rs": 12.5, "resistance": 25}):
+                        passes.append("POST /api/process includes both manual and parsed measurements")
                     else:
                         failures.append(f"/api/process view-backed path -> {status} / {result}")
                 except Exception as exc:  # noqa: BLE001
@@ -518,6 +782,22 @@ def run() -> int:
                         failures.append(f"DELETE /api/samples/{{id}} -> {status} (expected 200/204)")
                 except Exception as exc:  # noqa: BLE001
                     failures.append(f"DELETE raised {type(exc).__name__}: {exc}")
+
+            try:
+                check_test_data_identity(base, passes, failures)
+            except Exception as exc:
+                failures.append(f"test data identity check raised {type(exc).__name__}: {exc}")
+
+            try:
+                check_reparse_and_recovery(base, Path(tmp), passes, failures)
+            except Exception as exc:
+                failures.append(f"reparse and recovery check raised {type(exc).__name__}: {exc}")
+
+            # Run after any route tests that need the unmodified JJtest template.
+            try:
+                check_template_checkpoint(base, passes, failures)
+            except Exception as exc:
+                failures.append(f"template checkpoint check raised {type(exc).__name__}: {exc}")
 
             # 6) Concurrency case (003-concurrency-safety AC-001/002/003) ---
             # Fire N simultaneous POST /api/samples with distinct identities;
@@ -567,12 +847,13 @@ def run() -> int:
             except Exception as exc:  # noqa: BLE001
                 failures.append(f"concurrency case raised {type(exc).__name__}: {exc}")
 
-        finally:
-            proc.terminate()
+    with tempfile.TemporaryDirectory(prefix="sqcclims-mes-") as tmp:
+        with smoke_server(entrypoint, args.port or free_port(), tmp, auth=True) as base:
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+                with closing(sqlite3.connect(Path(tmp) / "sample_testing.db")) as conn:
+                    check_mes_steps(base, conn, Path(tmp), passes)
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"MES step identity: {type(exc).__name__}: {exc}")
 
     # Report -----------------------------------------------------------------
     print("\n=== SMOKE RESULTS ===")

@@ -1,7 +1,9 @@
+import hashlib
 import json
 
 from app.db import db_session
-from app.features.mes import complete_mes_step_from_process_record, sync_mes_route_from_submitted_process_records
+from app.errors import ConflictError
+from app.features.mes import complete_mes_step_from_process_record, get_current_mes_step, get_latest_mes_route
 from app.migrations import extract_process_layer_name, normalize_process_layer_name
 from app.validation import normalize_sample_text, now_iso, optional_text, row_dict, rows_dict
 
@@ -33,39 +35,32 @@ def find_process_sample(conn, query_text):
     if not query_text:
         raise ValueError("sample query is required")
 
-    row = conn.execute(
-        """
-        SELECT * FROM samples
-        WHERE sample_display_code = ?
-           OR sample_uid = ?
-           OR sample_code = ?
-           OR name = ?
-        ORDER BY updated_at DESC, id DESC
-        LIMIT 1
-        """,
-        (query_text, query_text, query_text, query_text),
-    ).fetchone()
-    if row:
-        return row
+    matches = conn.execute(
+        "SELECT * FROM samples WHERE sample_display_code = ? OR sample_uid = ? LIMIT 2",
+        (query_text, query_text),
+    ).fetchall()
+    if not matches:
+        matches = conn.execute(
+            "SELECT * FROM samples WHERE sample_code = ? OR name = ? LIMIT 2",
+            (query_text, query_text),
+        ).fetchall()
+    if not matches:
+        like = f"%{query_text}%"
+        matches = conn.execute(
+            """SELECT * FROM samples WHERE sample_display_code LIKE ?
+               OR sample_uid LIKE ? OR sample_code LIKE ? OR name LIKE ? LIMIT 2""",
+            (like, like, like, like),
+        ).fetchall()
+    if len(matches) > 1:
+        raise ValueError("匹配多个样品，请选择完整样品编号或 UID")
+    return matches[0] if matches else None
 
-    like = f"%{query_text}%"
-    return conn.execute(
-        """
-        SELECT * FROM samples
-        WHERE sample_display_code LIKE ?
-           OR sample_uid LIKE ?
-           OR sample_code LIKE ?
-           OR name LIKE ?
-        ORDER BY updated_at DESC, id DESC
-        LIMIT 1
-        """,
-        (like, like, like, like),
-    ).fetchone()
 
 def search_process_samples(query_params):
     query_text = normalize_sample_text(query_params.get("query", [""])[0])
     stage = normalize_sample_text(query_params.get("stage", [""])[0])
     with db_session() as conn:
+        conn.execute("BEGIN")
         if not query_text:
             rows = conn.execute(
                 """
@@ -170,248 +165,182 @@ def search_process_layers(query_params):
         for layer, _ in sorted(candidates.items(), key=lambda item: (item[1], item[0]), reverse=True)[:limit]
     ]
 
-def get_process_record(conn, sample_id, stage, layer_name="默认图层", record_no=1):
+def record_by_id(conn, record_id):
     return conn.execute(
-        """
-        SELECT
-            pr.*,
-            s.sample_code,
-            s.name,
-            s.category,
-            s.batch,
-            s.owner,
-            s.status AS sample_status
-        FROM process_records pr
-        JOIN samples s ON s.id = pr.sample_id
-        WHERE pr.sample_id = ? AND pr.stage = ? AND pr.layer_name = ? AND pr.record_no = ?
-        LIMIT 1
-        """,
-        (sample_id, stage, layer_name, record_no),
+        """SELECT pr.*, s.sample_code, s.name, s.category, s.batch, s.owner,
+                  s.status AS sample_status, link.sample_step_id
+           FROM process_records pr JOIN samples s ON s.id = pr.sample_id
+           LEFT JOIN mes_record_links link ON link.process_record_id = pr.id
+           WHERE pr.id = ?""", (record_id,)
     ).fetchone()
 
-def get_first_process_record(conn, sample_id, stage):
-    return conn.execute(
-        """
-        SELECT
-            pr.*,
-            s.sample_code,
-            s.name,
-            s.category,
-            s.batch,
-            s.owner,
-            s.status AS sample_status
-        FROM process_records pr
-        JOIN samples s ON s.id = pr.sample_id
-        WHERE pr.sample_id = ? AND pr.stage = ?
-        ORDER BY pr.record_no ASC, pr.created_at ASC, pr.id ASC
-        LIMIT 1
-        """,
-        (sample_id, stage),
-    ).fetchone()
 
-def get_process_record_by_id(conn, record_id):
+def sample_available_for_process_stage(conn, sample_id, stage):
+    step = get_current_mes_step(conn, sample_id)
+    return step["step_name"] == stage if step else get_latest_mes_route(conn, sample_id) is None
+
+
+def positive_id(value, label):
+    text = str(value).strip()
+    if not text.isascii() or not text.isdecimal() or len(text) > 19 or not 0 < int(text) < 2**63:
+        raise ValueError(f"{label} must be a positive integer")
+    return int(text)
+
+
+def next_record_no(conn, sample_id, stage, layer):
     return conn.execute(
-        """
-        SELECT
-            pr.*,
-            s.sample_code,
-            s.name,
-            s.category,
-            s.batch,
-            s.owner,
-            s.status AS sample_status
-        FROM process_records pr
-        JOIN samples s ON s.id = pr.sample_id
-        WHERE pr.id = ?
-        LIMIT 1
-        """,
-        (record_id,),
-    ).fetchone()
+        """SELECT COALESCE(MAX(record_no),0)+1 FROM process_records
+           WHERE sample_id=? AND stage=? AND layer_name=?""", (sample_id, stage, layer)
+    ).fetchone()[0]
+
 
 def lookup_process_sample(query_params):
-    query_text = query_params.get("query", [""])[0]
     stage = query_params.get("stage", ["发料"])[0].strip() or "发料"
-    has_record_scope = "layer_name" in query_params or "record_no" in query_params
-    layer_name = query_params.get("layer_name", ["默认图层"])[0].strip() or "默认图层"
-    try:
-        record_no = int(query_params.get("record_no", ["1"])[0] or 1)
-    except ValueError:
-        record_no = 1
-    record_no = max(record_no, 1)
     with db_session() as conn:
-        sample = find_process_sample(conn, query_text)
+        conn.execute("BEGIN")
+        sample = find_process_sample(conn, query_params.get("query", [""])[0])
         if not sample:
             raise ValueError("未找到对应的建档样品")
-        sync_mes_route_from_submitted_process_records(conn, sample["id"])
-        active_step = get_active_mes_step_for_sample(conn, sample["id"])
-        if not active_step:
-            raise ValueError("该样品暂无可填写的流程工段")
-        if active_step["step_name"] != stage:
-            raise ValueError(f"该样品当前应在{active_step['step_name']}段填写，不能在{stage}段操作")
-        record = (
-            get_process_record(conn, sample["id"], stage, layer_name, record_no)
-            if has_record_scope
-            else get_first_process_record(conn, sample["id"], stage)
-        )
+        sid = sample["id"]
+        step = get_current_mes_step(conn, sid)
+        legacy = []
+        if step:
+            if step["step_name"] != stage:
+                raise ValueError(f"该样品当前应在{step['step_name']}段填写")
+            layer = step["layer_name"]
+            row = conn.execute(
+                """SELECT r.id, r.record_no FROM process_records r
+                   JOIN mes_record_links l ON l.process_record_id=r.id
+                   WHERE l.sample_step_id=? AND r.sample_id=? AND r.status='draft'
+                   ORDER BY r.id DESC LIMIT 1""", (step["id"], sid)
+            ).fetchone()
+            number = row["record_no"] if row else next_record_no(conn, sid, stage, layer)
+            old = conn.execute(
+                """SELECT r.id FROM process_records r LEFT JOIN mes_record_links l ON l.process_record_id=r.id
+                   WHERE r.sample_id=? AND r.stage=? AND r.layer_name=? AND l.process_record_id IS NULL
+                   ORDER BY r.record_no""", (sid, stage, layer)
+            ).fetchall()
+            legacy = [process_record_payload(record_by_id(conn, r["id"])) for r in old]
+        else:
+            if get_latest_mes_route(conn, sid):
+                raise ConflictError("该样品当前没有可提交的工步，请核对路线")
+            layer = normalize_process_layer_name(query_params.get("layer_name", [""])[0])
+            number = positive_id(query_params.get("record_no", ["1"])[0], "record_no")
+            row = conn.execute(
+                """SELECT id FROM process_records WHERE sample_id=? AND stage=?
+                   AND layer_name=? AND record_no=?""", (sid, stage, layer, number)
+            ).fetchone()
         return {
-            "sample": row_dict(sample),
-            "record": process_record_payload(record),
+            "sample": row_dict(sample), "layer_name": layer, "record_no": number,
+            "sample_step_id": step["id"] if step else None,
+            "step_sequence_no": step["step_sequence_no"] if step else None,
+            "record": process_record_payload(record_by_id(conn, row["id"])) if row else None,
+            "legacy_records": legacy,
         }
 
-def save_process_record(payload):
-    try:
-        process_record_id = int(payload.get("id") or 0)
-    except (TypeError, ValueError):
-        process_record_id = 0
-    sample_id = int(payload.get("sample_id") or 0)
+
+def save_process_record(payload, *, update=False):
+    sid = positive_id(payload.get("sample_id"), "sample_id")
+    record_id = payload.get("id")
+    if record_id is not None:
+        record_id = positive_id(record_id, "id")
+    if update and record_id is None:
+        raise ValueError("更新草稿需要记录编号")
+    step_id = payload.get("sample_step_id")
+    if step_id is not None:
+        step_id = positive_id(step_id, "sample_step_id")
     stage = optional_text(payload, "stage") or "发料"
     status = optional_text(payload, "status") or "draft"
-    substrate_type = optional_text(payload, "substrate_type")
-    resistance_type = optional_text(payload, "resistance_type")
-    wafer_thickness = optional_text(payload, "wafer_thickness")
-    details = payload.get("details")
-    details_json = json.dumps(details if isinstance(details, dict) else {}, ensure_ascii=False)
-    layer_name = optional_text(payload, "layer_name") or extract_process_layer_name(details_json)
-    try:
-        record_no = int(payload.get("record_no") or 1)
-    except (TypeError, ValueError):
-        record_no = 1
-    record_no = max(record_no, 1)
-    record_label = optional_text(payload, "record_label") or f"第{record_no}次记录"
-
-    if sample_id <= 0:
-        raise ValueError("sample_id is required")
-    if stage not in {"发料", "光刻", "检测", "刻蚀", "镀膜", "湿法", "MBE"}:
+    if stage not in {"发料", "光刻", "检测", "刻蚀", "镀膜", "湿法", "氧化", "MBE"}:
         raise ValueError("unsupported process stage")
     if status not in {"draft", "submitted"}:
         raise ValueError("unsupported process status")
-
-    timestamp = now_iso()
+    details = payload.get("details", {})
+    if not isinstance(details, dict):
+        raise ValueError("details must be an object")
+    details_json = json.dumps(details, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    layer = optional_text(payload, "layer_name") or extract_process_layer_name(details_json)
+    number = payload.get("record_no")
+    if number is not None:
+        number = positive_id(number, "record_no")
+    fields = tuple(optional_text(payload, k) for k in ("substrate_type", "resistance_type", "wafer_thickness"))
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
     with db_session() as conn:
-        sample = conn.execute("SELECT * FROM samples WHERE id = ?", (sample_id,)).fetchone()
+        conn.execute("BEGIN IMMEDIATE")
+        sample = conn.execute("SELECT * FROM samples WHERE id=?", (sid,)).fetchone()
         if not sample:
             raise ValueError("未找到对应的建档样品")
-
-        if process_record_id > 0:
-            existing = conn.execute(
-                "SELECT id, sample_id, stage FROM process_records WHERE id = ?",
-                (process_record_id,),
+        existing = record_by_id(conn, record_id) if record_id else None
+        if record_id and not existing:
+            raise LookupError("process record id not found")
+        route = get_latest_mes_route(conn, sid)
+        if route and step_id is None:
+            raise ValueError("该样品已绑定工艺路线，请重新查询并提交 sample_step_id")
+        if step_id:
+            completed = conn.execute(
+                "SELECT * FROM mes_record_links WHERE sample_step_id=? AND completion=1", (step_id,)
             ).fetchone()
+            if completed:
+                if completed["submission_sha256"] == fingerprint:
+                    return process_record_payload(record_by_id(conn, completed["process_record_id"]))
+                raise ConflictError("该工步已经提交，不能覆盖或重复推进")
+            step = get_current_mes_step(conn, sid)
+            if not step or step["id"] != step_id or step["step_name"] != stage or step["layer_name"] != layer:
+                raise ConflictError("样品、图层或工步已变化，请重新查询")
+            if any(optional_text(details, key) not in ("", layer) for key in ("layer", "processLayer")):
+                raise ConflictError("表单图层与当前工步不一致")
+            if record_id and not update:
+                raise ValueError("请使用 PUT 更新已关联的草稿")
             if not existing:
-                raise ValueError("process record id not found")
-            if existing["sample_id"] != sample_id or existing["stage"] != stage:
-                raise ValueError("process record id does not match sample or stage")
-        else:
-            existing = conn.execute(
-                """
-                SELECT id, created_at
-                FROM process_records
-                WHERE sample_id = ? AND stage = ? AND layer_name = ? AND record_no = ?
-                """,
-                (sample_id, stage, layer_name, record_no),
+                draft = conn.execute("SELECT 1 FROM mes_record_links WHERE sample_step_id=?", (step_id,)).fetchone()
+                if draft:
+                    raise ConflictError("此工步已有草稿，请重新查询")
+                available = next_record_no(conn, sid, stage, layer)
+                if number is not None and number != available:
+                    raise ConflictError("记录次数已变化，请重新查询")
+                number = available
+        elif not existing:
+            number = number or 1
+            old = conn.execute(
+                "SELECT id FROM process_records WHERE sample_id=? AND stage=? AND layer_name=? AND record_no=?",
+                (sid, stage, layer, number)
             ).fetchone()
+            if old:
+                existing = record_by_id(conn, old["id"])
         if existing:
+            if (existing["sample_id"] != sid or existing["stage"] != stage
+                    or existing["sample_step_id"] != step_id or existing["layer_name"] != layer
+                    or (number is not None and existing["record_no"] != number)):
+                raise ConflictError("记录与当前样品或工步不一致")
+            if step_id and existing["status"] != "draft":
+                raise ConflictError("只能更新未提交的草稿")
+            number = existing["record_no"]
+        label = optional_text(payload, "record_label") or f"第{number}次记录"
+        timestamp = now_iso()
+        values = (sample["sample_uid"], sample["sample_display_code"], label, *fields, details_json, status, timestamp)
+        if existing:
+            record_id = existing["id"]
             conn.execute(
-                """
-                UPDATE process_records
-                SET sample_uid = ?,
-                    sample_display_code = ?,
-                    layer_name = ?,
-                    record_no = ?,
-                    record_label = ?,
-                    substrate_type = ?,
-                    resistance_type = ?,
-                    wafer_thickness = ?,
-                    details_json = ?,
-                    status = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    sample["sample_uid"],
-                    sample["sample_display_code"],
-                    layer_name,
-                    record_no,
-                    record_label,
-                    substrate_type,
-                    resistance_type,
-                    wafer_thickness,
-                    details_json,
-                    status,
-                    timestamp,
-                    existing["id"],
-                ),
+                """UPDATE process_records SET sample_uid=?,sample_display_code=?,record_label=?,
+                   substrate_type=?,resistance_type=?,wafer_thickness=?,details_json=?,status=?,updated_at=?
+                   WHERE id=?""", (*values, record_id)
             )
         else:
-            conn.execute(
-                """
-                INSERT INTO process_records (
-                    sample_id,
-                    sample_uid,
-                    sample_display_code,
-                    stage,
-                    layer_name,
-                    record_no,
-                    record_label,
-                    substrate_type,
-                    resistance_type,
-                    wafer_thickness,
-                    details_json,
-                    status,
-                    created_at,
-                    updated_at
+            record_id = conn.execute(
+                """INSERT INTO process_records(sample_uid,sample_display_code,record_label,
+                   substrate_type,resistance_type,wafer_thickness,details_json,status,updated_at,
+                   sample_id,stage,layer_name,record_no,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (*values, sid, stage, layer, number, timestamp)
+            ).lastrowid
+            if step_id:
+                conn.execute(
+                    """INSERT INTO mes_record_links(process_record_id,sample_step_id,linked_at,operator)
+                       VALUES (?,?,?,?)""", (record_id, step_id, timestamp, sample["owner"])
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    sample_id,
-                    sample["sample_uid"],
-                    sample["sample_display_code"],
-                    stage,
-                    layer_name,
-                    record_no,
-                    record_label,
-                    substrate_type,
-                    resistance_type,
-                    wafer_thickness,
-                    details_json,
-                    status,
-                    timestamp,
-                    timestamp,
-                ),
+        if step_id and status == "submitted":
+            conn.execute(
+                """UPDATE mes_record_links SET completion=1,submission_sha256=?
+                   WHERE process_record_id=? AND sample_step_id=?""", (fingerprint, record_id, step_id)
             )
-
-        record = (
-            get_process_record_by_id(conn, existing["id"])
-            if existing
-            else get_process_record(conn, sample_id, stage, layer_name, record_no)
-        )
-        if status == "submitted":
-            complete_mes_step_from_process_record(
-                conn,
-                sample_id,
-                layer_name,
-                stage,
-                operator=sample["owner"] or "",
-            )
-        return process_record_payload(record)
-
-def sample_available_for_process_stage(conn, sample_id, stage):
-    sync_mes_route_from_submitted_process_records(conn, sample_id)
-    active_step = get_active_mes_step_for_sample(conn, sample_id)
-    return bool(active_step and active_step["step_name"] == stage)
-
-def get_active_mes_step_for_sample(conn, sample_id):
-    return conn.execute(
-        """
-        SELECT mss.*
-        FROM mes_sample_routes msr
-        JOIN mes_sample_steps mss ON mss.id = msr.current_sample_step_id
-        WHERE msr.sample_id = ?
-          AND msr.status != 'completed'
-          AND mss.status = 'active'
-        ORDER BY msr.created_at DESC, msr.id DESC
-        LIMIT 1
-        """,
-        (sample_id,),
-    ).fetchone()
+            complete_mes_step_from_process_record(conn, sid, step_id, operator=sample["owner"] or "")
+        return process_record_payload(record_by_id(conn, record_id))
