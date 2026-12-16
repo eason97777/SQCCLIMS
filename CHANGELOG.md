@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 011 adds Codex project roles, isolated implementation tasks, file ownership checks and independent review within a lead-managed delivery.
+
 - 010 adds a repository Codex lead workflow with a read-only task summary and test-first evidence for critical business changes.
 
 - Integrate the 004 artifact list and legacy performance redirects with the 008 architecture baseline.

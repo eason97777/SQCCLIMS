@@ -100,6 +100,11 @@
 - **Frontend:** `frontend/src/api/[name].ts`, `frontend/src/pages/[Page].tsx`
 - **Tests:** `tests/smoke_test.py` — [new coverage]
 
+## Delegation (when applicable)
+
+- Identify independent investigations, the agreed contract version, test prerequisites and the lead-owned shared paths.
+- Specify the integration order, isolated writer scopes, review criteria and fallback if concurrency is unavailable. Keep live assignments in tasks.md per [the handoff rules](../../SUBAGENTS.md).
+
 ## Sequence / Flow
 
 > Walk the main path(s) step by step through the layers — request in, validation,

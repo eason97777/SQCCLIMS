@@ -10,7 +10,7 @@ Start with [product goals](PRODUCT.md), the [product functional requirements](FR
 
 ### Delivery and ownership
 
-For Codex handoff use [the lead handbook](MANAGEMENT.md) and [active assignments](PROJECT_STATUS.md#active-work). Run `python3 scripts/lead.py` for a read-only summary. The [verification guide](CONTRIBUTING.md#verification) and [Windows release checklist](packaging/installer/README_INSTALLER.md) describe separate local, integration and release checks. Cite FRS entries with their Git revision. The two-group analysis is illustrative and experimental planning is outside the present scope.
+For Codex handoff use [the lead handbook](MANAGEMENT.md) and [active assignments](PROJECT_STATUS.md#active-work). Run `python3 scripts/lead.py` for a read-only summary. See [Codex subagent roles and dispatch](SUBAGENTS.md) for parallel work within a delivery. The [verification guide](CONTRIBUTING.md#verification) and [Windows release checklist](packaging/installer/README_INSTALLER.md) describe separate local, integration and release checks. Cite FRS entries with their Git revision. The two-group analysis is illustrative and experimental planning is outside the present scope.
 
 ## Integration notes
 

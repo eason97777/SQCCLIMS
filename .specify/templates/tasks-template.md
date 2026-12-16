@@ -15,6 +15,13 @@
 
 - [ ] Run `python3 tests/smoke_test.py` before edits and record the baseline result. *(Article IX)*
 
+## Delegation (when applicable)
+
+> For parallel work copy the Subagents section from the [worked example](../../specs/011-subagent-delivery/example.md) here, replacing all sample values. Use task IDs from this file and follow the [dispatch rules](../../SUBAGENTS.md). The lead records the individual handoffs below and runs the audit before acceptance.
+
+- [Task ID, role instance, checkout alias, contract version, FR and AC, exclusions]
+- [Actual changes, audit, evidence, failures, recovery point, integration and independent review]
+
 ## TDD evidence for critical business changes
 
 > Repeat this row for each changed critical behavior, alongside its implementation task.

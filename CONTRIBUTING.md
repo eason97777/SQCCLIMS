@@ -34,6 +34,8 @@ python3 scripts/lead.py
 python3 scripts/verify.py --install
 ```
 
+For [parallel assignments](SUBAGENTS.md), run `python3 scripts/dispatch.py <tasks.md>` before dispatch and add `--audit <task> <worker-root>` before accepting each writer. Review the combined diff and retest in the lead checkout.
+
 The [lead workflow](MANAGEMENT.md) uses `lead.py` to validate the handoff table, flag pending dependencies and show candidates. Verify actual merge commits and lab decisions separately. The worktree report reads local Git state against main, including uncommitted files. It does not merge anything. Resolve shared test, documentation or migration ownership before integration. Run the unified check without `--install` if the frontend dependencies already match the lockfile. It runs smoke, unittest discovery, frontend build, incremental lint, staged-source import and Git checks. The PR workflow separately runs `python3 scripts/verify.py --migration-base <base-commit-sha>` to reject modified historical migrations. Validate the appropriate business scenario in the merged tree. See [release evidence](packaging/installer/README_INSTALLER.md) before building a release candidate.
 
 `npm run lint` still reports all violations. The incremental check compares error fingerprints to the reviewed baseline from main 4fac631. It fails on new errors, including replacements in another file. Remove obsolete entries when fixing debt. Never add exceptions just to turn a failing check green. Run the relevant business scenario from the spec in addition to these checks.

@@ -14,7 +14,9 @@ Every `spec.md`, `plan.md`, and `tasks.md` MUST comply with the constitution, an
 
 ## Handoff and ownership
 
-For project takeover, resumption, task selection or milestone review, use the [sqcclims-lead workflow](.agents/skills/sqcclims-lead/SKILL.md). One Codex lead owns scheduling, implementation, verification and handoff. Work serially by default. Delegate only independent read-only checks when explicitly requested. Status inquiries stay read-only.
+For project takeover, resumption, task selection or milestone review, use the [sqcclims-lead workflow](.agents/skills/sqcclims-lead/SKILL.md). One Codex lead owns the delivery, scheduling, integration, verification and handoff. For independent parts of a multi-module development assignment, use Codex subagents under the [delegation rules](SUBAGENTS.md). Parallelize independent investigation and, after contract and test readiness, isolated implementation. Use a fresh read-only reviewer for the combined result. Keep small or coupled work local. Respect user limits and available permissions. Status inquiries stay read-only.
+
+Subagents follow only their assigned role and scope. Do not delegate further, edit the lead's checkout, stage, commit, push or open PRs. Writers must use a separate assigned worktree, branch and explicit file list. Report unmet prerequisites and scope conflicts to the lead. The lead alone edits shared paths and records task acceptance.
 
 Before claiming work read the [active assignments](PROJECT_STATUS.md#active-work) and [lead handbook](MANAGEMENT.md). Run `python3 scripts/work_status.py` and `python3 scripts/lead.py` in a checkout with local main. Reconcile Git evidence and uncommitted work across worktrees before resuming or selecting a candidate. Coordinate shared paths and migration numbers before integration. A collision report is not permission to modify another branch. Keep a single owner per branch. Use the handoff fields in PROJECT_STATUS.md, record explicit exclusions, and separate product rules from examples. Experimental planning, deployment sizing and unapproved analysis algorithms are outside this scope.
 

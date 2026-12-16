@@ -37,6 +37,8 @@ carries a Constitution Check that proves it.
 4. **Implement** — execute tasks in dependency order. For each critical business change, follow the [TDD cycle](../MANAGEMENT.md#关键业务改动的-tdd) within the implementation task. Write and run the test before changing the behavior. Record the failure reason, minimal fix and rerun in `tasks.md`. Documentation-only changes skip TDD. A change is done only when
    `python3 tests/smoke_test.py` is green (constitution Article IX).
 
+For independent work within one delivery, follow the [subagent workflow](../SUBAGENTS.md). The lead tracks the parent in PROJECT_STATUS and delegated task IDs in the feature tasks. A returned result needs lead acceptance before dependent work. See [011](011-subagent-delivery/spec.md).
+
 ## Directory layout
 
 ```
