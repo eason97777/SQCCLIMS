@@ -1,10 +1,14 @@
 #define MyAppName "SQCCLIMS"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+#error MyAppVersion must be supplied by build-installer.ps1
+#endif
 #define MyAppPublisher "SQCCLIMS"
 #define MyDefaultDir "F:\soft\SQCCLIMS"
 #define MyDataDir "F:\soft\SQCCLIMSData"
 #define MySourceRoot "..\..\"
-#define MyReleaseRoot "..\staging\SQCCLIMS"
+#ifndef MyReleaseRoot
+#error MyReleaseRoot must be supplied by build-installer.ps1
+#endif
 
 [Setup]
 AppId={{8A7BB03A-9D1E-4F79-840E-1438F478D6E7}

@@ -2,30 +2,9 @@
 
 ## Source Release
 
-Use this first if Python is installed on the target computer.
+Run the frontend build, then use `python scripts/release.py check` to test a disposable staged bundle. On Windows, `packaging/build-source-release.ps1 -ReleaseRoot <empty-directory>` prepares a fresh source folder. It refuses an occupied destination and includes the backend app package. Do not use the live installation as a staging folder.
 
-```powershell
-cd D:\BaiduSyncdisk\Code\SQCCLIMS
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\build-source-release.ps1
-```
-
-This copies the runtime package to:
-
-```text
-F:\soft\SQCCLIMS
-```
-
-Run it manually:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\soft\SQCCLIMS\run-source-service.ps1
-```
-
-Install it as a Windows service:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File F:\soft\SQCCLIMS\install-source-service.ps1
-```
+For the two versioned Windows installers, follow the [candidate and release checklist](installer/README_INSTALLER.md). The old standalone EXE route below is a separate local tool and does not create a reviewed installer release.
 
 ## EXE Release
 

@@ -1,38 +1,30 @@
-# SQCCLIMS Installer Build
+# Windows 候选版本
 
-Install Inno Setup 6 first:
+安装包和升级包共同消费一次构建输入的 ReleaseVersion。版本由发布负责人决定，脚本不自动升版。旧安装脚本曾分别声明 1.0.0 和 1.0.4，本地最后可见标签为 v1.0.0。保留历史，不假定 1.0.4 已正式发布。
 
-```text
-https://jrsoftware.org/isdl.php
-```
+## 准备和构建
 
-Build installer:
+使用经评审、已提交的干净检出。准备 Python 3.11 及 requirements.txt、Node 24、npm、Inno Setup 6。构建机需能安装锁文件对应的依赖。
 
 ```powershell
-cd D:\BaiduSyncdisk\Code\SQCCLIMS
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\installer\build-installer.ps1
+$version = Read-Host "Confirmed release version (X.Y.Z)"
+powershell.exe -NoProfile -File packaging\installer\build-installer.ps1 -ReleaseVersion $version
 ```
 
-Output:
+命令会先执行统一检查，在新目录组装源码，使用同一版本和暂存目录编译 Setup、Update，再输出 packaging/output/版本/SQCCLIMS_版本.json。若输出目录已存在则停止，不会覆盖历史构建。失败目录由负责人检查并另行保留。清单记录候选状态、源提交、时间、迁移校验和与两个产物的字节数及 SHA-256。仅此双包构建流程产生正式候选依据，不能通过单独编译 iss 或从开发目录直接拷贝来替代。
 
-```text
-D:\BaiduSyncdisk\Code\SQCCLIMS\packaging\output\SQCCLIMS_Setup_1.0.0.exe
-```
+## 人工发布记录
 
-Build update package with the same staging files by opening `SQCCLIMS_Update.iss` in Inno Setup Compiler, or changing the script to compile that file.
+发布负责人在实际 Windows 测试机完成以下核对，记录于当次发布评审或变更日志。通过候选校验不会自动发布。
 
-The installer writes the app to:
+| 核对项 | 需要记录的证据 |
+|---|---|
+| 基线 | 已评审的提交、版本、原版本、变更范围与待处理风险 |
+| 质量 | 同一提交的 CI、本地验证和适用业务场景结果 |
+| 产物 | 候选清单与两个 SHA-256，核对身份及版本一致 |
+| 全新安装 | 在独立测试目录安装，验证启动、页面、样品建档和上传 |
+| 升级 | 先停止服务并验证旧库及文件备份，在隔离副本验证升级、迁移校验与数据对账 |
+| 恢复 | 使用旧版程序与升级前备份在隔离目录恢复，核对原件摘要、行数和报告。禁止下调已执行迁移或用旧程序直开新库 |
+| 决定 | 验收人、日期、批准或退回、发布说明、实际标签与部署范围 |
 
-```text
-F:\soft\SQCCLIMS
-```
-
-Runtime data is kept in:
-
-```text
-F:\soft\SQCCLIMSData
-```
-
-Uninstalling the app does not delete `F:\soft\SQCCLIMSData`.
-
-If the compiler is not found, install Inno Setup 6 and rerun the build command.
+数据目录与程序分开。更新和卸载均不得覆盖实验室数据。审批后再由人发布、打标签并登记实际版本。部署架构和容量评估不在此次范围。

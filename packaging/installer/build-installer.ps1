@@ -1,4 +1,7 @@
 param(
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$')]
+    [string]$ReleaseVersion,
     [string]$InnoSetupCompiler = ""
 )
 
@@ -7,14 +10,7 @@ $ErrorActionPreference = "Stop"
 $InstallerDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PackagingDir = Split-Path -Parent $InstallerDir
 $SourceRoot = Split-Path -Parent $PackagingDir
-$StagingRoot = Join-Path $PackagingDir "staging\SQCCLIMS"
 $OutputRoot = Join-Path $PackagingDir "output"
-
-Remove-Item -LiteralPath $StagingRoot -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $StagingRoot | Out-Null
-New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
-
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PackagingDir "build-source-release.ps1") -ReleaseRoot $StagingRoot
 
 if (-not $InnoSetupCompiler) {
     $candidatePaths = @(
@@ -41,6 +37,26 @@ if (-not $InnoSetupCompiler -or -not (Test-Path -LiteralPath $InnoSetupCompiler)
     throw "Inno Setup compiler not found. Install Inno Setup 6, then rerun this script."
 }
 
-& $InnoSetupCompiler (Join-Path $InstallerDir "SQCCLIMS_Setup.iss")
-
-Write-Host "Installer output: $OutputRoot"
+$ReleaseTool = Join-Path $SourceRoot "scripts\release.py"
+$Revision = & python $ReleaseTool revision
+if ($LASTEXITCODE -ne 0) { throw "Use a clean, committed checkout." }
+$StagingRoot = Join-Path $PackagingDir ("staging\" + [guid]::NewGuid().ToString("N"))
+$OutputRoot = Join-Path $OutputRoot $ReleaseVersion
+if (Test-Path -LiteralPath $OutputRoot) { throw "Output version already exists: $OutputRoot" }
+New-Item -ItemType Directory -Path $OutputRoot | Out-Null
+Push-Location $SourceRoot
+try {
+    & python scripts/verify.py --install
+    if ($LASTEXITCODE -ne 0) { throw "Quality checks failed." }
+    & (Join-Path $PackagingDir "build-source-release.ps1") -ReleaseRoot $StagingRoot
+    foreach ($Kind in @("Setup", "Update")) {
+        $Script = Join-Path $InstallerDir ("SQCCLIMS_" + $Kind + ".iss")
+        & $InnoSetupCompiler "/DMyAppVersion=$ReleaseVersion" "/DMyReleaseRoot=$StagingRoot" "/O$OutputRoot" $Script
+        if ($LASTEXITCODE -ne 0) { throw "Installer build failed: $Kind" }
+    }
+    & python $ReleaseTool record $ReleaseVersion $OutputRoot $Revision
+    if ($LASTEXITCODE -ne 0) { throw "Candidate manifest failed." }
+    Write-Host "Candidate only, no publication: $OutputRoot"
+} finally {
+    Pop-Location
+}
