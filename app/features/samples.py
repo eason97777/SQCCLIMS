@@ -2,7 +2,7 @@ import sqlite3
 from datetime import datetime
 
 from app.db import connect_db, db_session, record_deletion
-from app.deletion import collect_sample_file_paths, collect_sample_job_output_paths, remove_files, require_delete_checkpoint
+from app.deletion import clear_research_dependencies, collect_sample_file_paths, collect_sample_job_output_paths, remove_files, require_delete_checkpoint
 from app.validation import has_garbled_text, has_only_punctuation, normalize_sample_text, now_iso, optional_text, require_text, row_dict, rows_dict
 
 
@@ -266,7 +266,7 @@ def update_sample(sample_id, payload):
             raise LookupError("sample not found")
         return row_dict(conn.execute("SELECT * FROM samples WHERE id = ?", (sample_id,)).fetchone())
 
-def delete_sample(sample_id):
+def delete_sample(sample_id, impact_digest=None):
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM samples WHERE id = ?", (sample_id,)).fetchone()
@@ -278,6 +278,7 @@ def delete_sample(sample_id):
         # orphaned: collect those outputs and explicitly delete the rows here.
         uploads, file_paths = collect_sample_file_paths(conn, sample_id)
         require_delete_checkpoint(uploads)
+        clear_research_dependencies(conn, "samples", sample_id, impact_digest)
         job_output_paths = collect_sample_job_output_paths(conn, sample_id)
         record_deletion(conn, "samples", row)
         conn.execute("DELETE FROM processing_jobs WHERE sample_id = ?", (sample_id,))

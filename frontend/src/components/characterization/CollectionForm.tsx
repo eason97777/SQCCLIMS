@@ -26,18 +26,14 @@ type FormState = {
   notes: string;
 };
 
-function todayDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function buildInitialState(selectedSampleId = ""): FormState {
   return {
     sample_id: selectedSampleId,
     collection_name: "",
-    category: "结构表征",
+    category: "",
     technique: "",
     instrument: "",
-    captured_at: todayDate(),
+    captured_at: "",
     operator: "",
     notes: "",
   };
@@ -107,7 +103,8 @@ export function CollectionForm({
       </label>
       <label>
         分类
-        <select name="category" value={formState.category} onChange={handleChange}>
+        <select name="category" required value={formState.category} onChange={handleChange}>
+          <option value="">请选择分类</option>
           <option>形貌图像</option>
           <option>结构表征</option>
           <option>成分分析</option>

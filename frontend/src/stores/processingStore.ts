@@ -11,6 +11,7 @@ type ProcessingFormState = {
   job_name: string;
   sample_id: string;
   metric_name: string;
+  unit: string;
   method: "stats" | "qc" | "normalize";
   lower_limit: string;
   upper_limit: string;
@@ -33,6 +34,7 @@ const DEFAULT_FORM_STATE: ProcessingFormState = {
   job_name: "统计处理",
   sample_id: "",
   metric_name: "",
+  unit: "",
   method: "stats",
   lower_limit: "",
   upper_limit: "",
@@ -93,6 +95,7 @@ export function useProcessingStore(): ProcessingStoreState {
       sample_id: trimText(formState.sample_id) || "",
       parameters: {
         metric_name: normalizeWhitespace(formState.metric_name),
+        unit: trimText(formState.unit),
         lower_limit: normalizeNumericText(formState.lower_limit),
         upper_limit: normalizeNumericText(formState.upper_limit),
       },

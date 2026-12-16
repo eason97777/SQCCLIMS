@@ -21,6 +21,7 @@ export type PerformanceDataset = {
 };
 
 export type PerformanceDatasetDeletePreview = {
+  impact_digest: string;
   dataset_name: string;
   files: number;
 };

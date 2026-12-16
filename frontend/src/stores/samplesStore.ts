@@ -20,7 +20,7 @@ type SamplesStoreState = {
   refreshSamples: () => Promise<void>;
   createSample: (payload: SamplePayload) => Promise<Sample>;
   updateSample: (sampleId: number, payload: SamplePayload) => Promise<Sample>;
-  deleteSample: (sampleId: number) => Promise<void>;
+  deleteSample: (sampleId: number, digest: string) => Promise<void>;
 };
 
 const DEFAULT_FILTERS: SamplesFilters = {
@@ -115,12 +115,12 @@ export function useSamplesStore(): SamplesStoreState {
   );
 
   const deleteSample = useCallback(
-    async (sampleId: number) => {
+    async (sampleId: number, digest: string) => {
       setSaving(true);
       setError("");
 
       try {
-        await deleteSampleRequest(sampleId);
+        await deleteSampleRequest(sampleId, digest);
         await refreshSamples();
       } catch (err) {
         const message = err instanceof Error ? err.message : "删除样品失败";

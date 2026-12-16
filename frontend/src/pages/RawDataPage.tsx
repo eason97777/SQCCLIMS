@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   getParsedData,
   getProcessingJobs,
+  getRawDataDetail,
   getRawDataDeletePreview,
   getRawDataFileDeletePreview,
 } from "../api/rawDataApi";
@@ -207,6 +208,19 @@ function RawDataSummarySide({
 }
 
 export function RawDataPage() {
+  const [params] = useSearchParams();
+  const sampleIds = params.getAll("sample_id");
+  const sampleId = sampleIds[0] ?? "";
+  if (sampleIds.length && (sampleIds.length !== 1 || !/^[1-9]\d*$/.test(sampleId))) {
+    return <div className="panel empty-row" role="alert">样品编号无效，请从项目交接重新选择样品。</div>;
+  }
+
+  // Mount each incoming scope independently, including legacy performance links.
+  const dataType = params.get("data_type") ?? "";
+  return <RawDataWorkspace key={`${sampleId}:${dataType}`} sampleId={sampleId} dataType={dataType} />;
+}
+
+function RawDataWorkspace({ sampleId, dataType }: { sampleId: string; dataType: string }) {
   const {
     rawData,
     selectedRawData,
@@ -219,7 +233,6 @@ export function RawDataPage() {
     setFilters,
     refreshRawData,
     createRawData,
-    loadRawDataDetail,
     uploadFiles,
     parseRawDataRecord,
     visualizeParsedDataRecord,
@@ -227,8 +240,9 @@ export function RawDataPage() {
     downloadRawDataFile,
     deleteRawDataFile,
     setSelectedRawData,
-  } = useRawDataStore();
+  } = useRawDataStore({ sample_id: sampleId, data_type: dataType });
 
+  const selection = useRef(0);
   const [samples, setSamples] = useState<Sample[]>([]);
   const [samplesLoading, setSamplesLoading] = useState(true);
   const [samplesError, setSamplesError] = useState("");
@@ -250,21 +264,11 @@ export function RawDataPage() {
   const [filePreviewError, setFilePreviewError] = useState("");
   const [fileDeleting, setFileDeleting] = useState(false);
   const [perfUploading, setPerfUploading] = useState(false);
-  const [searchParams] = useSearchParams();
 
   const pageError = useMemo(
     () => localError || error || samplesError,
     [error, localError, samplesError],
   );
-
-  // Spec 004 Phase 2b: legacy /performance-datasets redirects here with
-  // ?data_type=performance; apply it as a filter so the unified list opens scoped.
-  useEffect(() => {
-    const nextType = searchParams.get("data_type");
-    if (nextType) {
-      setFilters({ data_type: nextType });
-    }
-  }, [searchParams, setFilters]);
 
   useEffect(() => {
     let active = true;
@@ -383,27 +387,26 @@ export function RawDataPage() {
   }
 
   async function handleSelect(record: RawDataRecord) {
+    const request = ++selection.current;
     setLocalError("");
-
-    if ((record.source ?? "raw_data") === "performance") {
-      // Performance-origin artifact: its detail + delete are self-contained in
-      // PerformanceArtifactDetail (perf endpoints, keyed by source_row_id); no
-      // raw-data fetch. Clear any raw-data results from a prior selection.
-      setSelectedRawData(record);
-      setParsedData([]);
-      setSelectedParsedData(null);
-      setProcessingJobs([]);
-      setActiveMainTab("detail");
-      return;
-    }
-
     try {
-      const detail = await loadRawDataDetail(record.id);
-      await refreshRawDataResults(record.id);
-      setSelectedRawData(detail ?? record);
+      // Performance details load separately. An overlapping raw ID is unrelated.
+      const detail = record.source === "performance" ? record : await getRawDataDetail(record.id);
+      if (request !== selection.current) return;
+      if (detail.sample_id !== record.sample_id || detail.id !== record.id) {
+        throw new Error("档案与所选记录不符，请刷新核对。");
+      }
+      if (detail.id !== selectedRawData?.id || detail.source !== selectedRawData?.source) {
+        setParsedData([]);
+        setSelectedParsedData(null);
+        setProcessingJobs([]);
+      }
+      setSelectedRawData(detail);
       setActiveMainTab("detail");
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "加载 Raw Data 详情失败");
+      if (request === selection.current) {
+        setLocalError(err instanceof Error ? err.message : "加载 Raw Data 详情失败");
+      }
     }
   }
 
@@ -446,7 +449,7 @@ export function RawDataPage() {
     setLocalError("");
     setFileDeleting(true);
     try {
-      await deleteRawDataFile(file.id, rawDataId);
+      await deleteRawDataFile(file.id, rawDataId, filePreview?.impact_digest ?? "");
       await refreshRawDataResults(rawDataId);
       cancelFileDelete();
     } catch (err) {
@@ -496,7 +499,7 @@ export function RawDataPage() {
     setLocalError("");
     setDeleting(true);
     try {
-      await deleteRawData(record.id);
+      await deleteRawData(record.id, preview?.impact_digest ?? "");
       if (selectedRawData?.id === record.id) {
         setParsedData([]);
         setSelectedParsedData(null);
@@ -572,7 +575,10 @@ export function RawDataPage() {
             key={tab}
             type="button"
             className={`raw-data-main-tab ${activeMainTab === tab ? "raw-data-main-tab-active" : ""}`}
-            onClick={() => setActiveMainTab(tab as RawDataMainTab)}
+            onClick={() => {
+              selection.current += 1;
+              setActiveMainTab(tab as RawDataMainTab);
+            }}
           >
             {label}
           </button>
@@ -588,11 +594,17 @@ export function RawDataPage() {
             <RawDataFilter
               filters={filters}
               samples={samples}
-              onChange={setFilters}
+              onChange={(next) => {
+                selection.current += 1;
+                setLocalError("");
+                setFilters(next);
+              }}
               onRefresh={() => void refreshRawData()}
             />
-            {loading ? (
+            {loading || samplesLoading ? (
               <div className="empty-row">加载中...</div>
+            ) : filters.sample_id && !samplesError && !samples.some((s) => String(s.id) === filters.sample_id) ? (
+              <div className="empty-row" role="alert">找不到所选样品，请核对交接范围。</div>
             ) : (
               <RawDataTable
                 key={`${filters.sample_id ?? ""}-${filters.data_type ?? ""}-${filters.parser_status ?? ""}-${filters.status ?? ""}-${filters.query ?? ""}`}
@@ -649,7 +661,7 @@ export function RawDataPage() {
             <div className="empty-row">加载样品选项中...</div>
           ) : (
             <>
-              <RawDataForm samples={samples} saving={saving} onSubmit={handleCreate} />
+              <RawDataForm initialSampleId={String(filters.sample_id)} samples={samples} saving={saving} onSubmit={handleCreate} />
               <div className="raw-data-create-hint">
                 带 * 为必填字段，创建后将自动刷新 Raw Data 列表并跳转到数据详情页。
               </div>
@@ -668,6 +680,7 @@ export function RawDataPage() {
           ) : (
             <div className="import-grid">
               <DatasetImportPanel
+                initialSampleId={String(filters.sample_id)}
                 samples={samples}
                 uploading={perfUploading}
                 onImport={(fields, files) => void handlePerfImport(fields, files)}

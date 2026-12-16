@@ -1,14 +1,14 @@
 # 项目状态与任务认领
 
-> **集成状态** · 以 main 4fac631 为合入前基线。顶层架构来源为 7547b67。本页描述集成树的本地验证，不代表远端合入或生产发布。参见[评估](MANAGEMENT.md)。
+> **源码基线** · 本地 main 0a32a89（#10）与集成树 28491b3 内容相同。生产发布和实验室验收另行核实。参见[评估](MANAGEMENT.md)。
 
 | 范围 | 状态 | 证据与边界 |
 |---|---|---|
 | 001–003 | 主线已有 | 样品、解析和并发保护。 |
-| 004 | 0、1、2a 已合入，2b 纳入本次集成 | 复用 1ed50f8 的统一文件列表与来源路由。分类草案、导航重构未实施。分类草案曾建议的 009 号已由 MES 使用，后续需另取编号。 |
-| 005 | M1 已接通，M2–M4 仍为草案 | [任务](specs/005-chip-joint-analysis/tasks.md)。前后端需同时升级，历史未绑定记录不会自动推进。 |
-| 006、007 | 本地已验证 | [治理](specs/006-project-governance/tasks.md)、[可靠性](specs/007-delivery-governance/tasks.md)。远端 CI 及真实 Windows 产物需单独验证。 |
-| 008、009 | 文档基线及集成交付 | [架构](specs/008-architecture-baseline/spec.md)、[集成](specs/009-integrated-delivery/spec.md)。不更改原实验数据。 |
+| 004 | 0、1、2a 和 2b 列表已合入 | 复用 1ed50f8 的统一文件列表与来源路由。分类草案、导航重构未实施。分类草案曾建议的 009 号已由 MES 使用，后续需另取编号。 |
+| 005 | M1 已合入，M2–M4 仍为草案 | [任务](specs/005-chip-joint-analysis/tasks.md)。前后端需同时升级，历史未绑定记录不会自动推进。 |
+| 006、007 | 已合入 | [治理](specs/006-project-governance/tasks.md)、[可靠性](specs/007-delivery-governance/tasks.md)。远端 CI 及真实 Windows 产物需单独验证。 |
+| 008、009 | 已合入 | [架构](specs/008-architecture-baseline/spec.md)、[集成](specs/009-integrated-delivery/spec.md)。不更改原实验数据。 |
 
 ## 产品评审与尚未覆盖的功能
 
@@ -16,7 +16,7 @@
 
 | 需求范围 | 当前需要核对的差距 |
 |---|---|
-| FR-01.4、FR-12.5、FR-13.7 | 核对跨团队数据交接、跨项目覆盖汇总和从阶段分析延续到终测联合分析的能力，按场景 I 验收。 |
+| FR-01.4、FR-12.5、FR-13.7 | [012](specs/012-project-handoff/tasks.md) 覆盖终测前交接的一部分。多样品比较、筛选条件回放和终测后旧报告隔离仍待验证。 |
 | FR-03、FR-04、FR-09 | 固定工序表单以外的自定义入口、路线调整、单颗 Chip 追加工艺及首测时点回查，不能由 M1 工步身份修复代替。 |
 | FR-05 至 FR-08 | 005 描述了独立建档、原件最小字段和双向查询，实际三类上传表单、版图及测点关联仍须实施验收。 |
 | FR-10 至 FR-13 | 保留无法测量、失败和无效的区别。已修复有明确原件标识的重复解析计数与解析器版本记录，仍需核查缺来源的旧批次，验证按问题选择证据和统计分母。 |
@@ -35,14 +35,21 @@
 
 | 工作项 | 状态 | 负责人 | 分支 | 前置工作 | 范围与证据 | 下一步 |
 |---|---|---|---|---|---|---|
-| G07 | 待评审 | Codex | chore/integrate-lims | - | 006 及 007，见 MANAGEMENT.md | 核对集成与持续检查 |
-| MES1 | 待评审 | Codex | chore/integrate-lims | - | 005 M1 及 009 迁移已集成 | 验证工步与上游兼容性 |
-| UI2B | 待评审 | Codex | chore/integrate-lims | - | 004 统一文件入口集成 | 核对来源路由 |
+| G07 | 已合入 | Codex | chore/integrate-lims | - | 0a32a89 #10，006 及 007，见 MANAGEMENT.md | 核对集成与持续检查 |
+| MES1 | 已合入 | Codex | chore/integrate-lims | - | 0a32a89 #10，005 M1 及 009 迁移已集成 | 验证工步与上游兼容性 |
+| UI2B | 已合入 | Codex | chore/integrate-lims | - | 0a32a89 #10，004 统一文件入口集成 | 核对来源路由 |
+| HANDOFF | 待评审 | Codex | feat/project-handoff | MES1,G07 | [012 核查](specs/012-project-handoff/tasks.md)，场景 I 终测前 | 跟进阶段比较与报告回放 |
+| HANDVIEW | 阻塞 | Codex | feat/project-handoff | MES1,G07,UI2B | [012 交接视图](specs/012-project-handoff/spec.md)，FR-01.4、12.5 | 允许本机端口监听后复跑 T007 |
+| RESEARCH | 阻塞 | Codex | feat/research-workflows | MES1,G07,UI2B | [013](specs/013-research-workflows/tasks.md) A 至 I，迁移 010–014，组合 012 | [验收矩阵](specs/013-research-workflows/acceptance.md)，待真实 TCP 和浏览器复验 |
 | CHIP2 | 待确认 | 待认领 | - | MES1 | 005 M2，实物及文件口径 D01、D02 | 用脱敏对照验证；位置待补不阻断身份明确的 Chip |
 | EVID3 | 待确认 | 待认领 | - | CHIP2 | 005 M3，范围依据 D03 | 明确共享与代表关系 |
 | ANALYSIS4 | 待确认 | 待认领 | - | EVID3 | 005 M4，D04、D05 | 先确认分析问题，示例算法不是必做项 |
 
 ### 交接与集成
+
+- **013** · Codex 在 feat/research-workflows 组合 012 暂存差异。主线基线 0a32a89，迁移 010–014，未提交。共享路径包括 app/features、HTTP、删除保护、仪表板、上传及分析、冒烟与文档。独立开发树已交回，不要重复应用。用户已授权模拟验收，D01–D05 的生产口径仍待确认。下一步在允许监听的环境复跑统一检查并按[演示脚本](specs/013-research-workflows/acceptance.md)核对界面。
+
+- **012** · 0a32a89 上的独立副本。共享路径包括总览、原始档案、HTTP、冒烟、状态表及版本记录。无迁移。010、011 为 chore/codex-lead 预留，合并时保留其余核查项及 012 状态。原 MES 树的未提交副本不重放。交接及未验范围见[任务证据](specs/012-project-handoff/tasks.md)。
 
 - 认领者登记工作项、负责人、分支、前置工作、涉及文件及迁移号，再补产品 FR、验收场景、输入版本、输出、明确不改的范围。
 - 实现者交接已完成与未完成项、验证命令及结果、可重现失败、变更差异和建议提交信息。待确认的业务决定链接到[决策表](docs/decisions/README.md)。

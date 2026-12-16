@@ -59,6 +59,7 @@ export type DeleteResponse = {
 };
 
 export type SampleDeletePreview = {
+  impact_digest: string;
   sample_display_code: string;
   test_data: number;
   process_records: number;

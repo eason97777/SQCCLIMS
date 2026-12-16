@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from app import config
 from app.db import db_session
+from app.deletion import raw_data_delete_preview
 from app.errors import ConflictError
 from app.features import characterization, mes, performance, raw_data, samples
 from app.migrations import init_db, run_migrations
@@ -54,8 +55,8 @@ class RecoveryTests(unittest.TestCase):
 
     def test_missing_archive_blocks_each_attachment_owner(self):
         dataset = performance.create_performance_dataset(
-            {"sample_id": self.sid, "dataset_name": "demo"}, [self.file])
-        char = characterization.create_characterization_files({"sample_id": self.sid}, [self.file])
+            {"sample_id": self.sid, "dataset_name": "demo", "test_type": "demo"}, [self.file])
+        char = characterization.create_characterization_files({"sample_id": self.sid, "category": "image"}, [self.file])
         (config.ARCHIVE_DIR / "manifest.jsonl").rename(config.ARCHIVE_DIR / "offline")
         for delete, key in ((performance.delete_performance_dataset, dataset["id"]),
                             (characterization.delete_characterization_file, char["ids"][0]),
@@ -81,7 +82,7 @@ class RecoveryTests(unittest.TestCase):
         live = resolve_data_path(row["file_path"])
         other = live.parent / "unregistered.txt"
         other.write_text("keep")
-        raw_data.delete_raw_data(rid)
+        raw_data.delete_raw_data(rid, raw_data_delete_preview(rid)["impact_digest"])
         self.assertFalse(live.exists())
         self.assertTrue(other.is_file())
         with db_session() as db:

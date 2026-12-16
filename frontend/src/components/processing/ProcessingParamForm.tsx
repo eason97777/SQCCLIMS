@@ -6,6 +6,7 @@ type ProcessingFormState = {
   job_name: string;
   sample_id: string;
   metric_name: string;
+  unit: string;
   method: "stats" | "qc" | "normalize";
   lower_limit: string;
   upper_limit: string;
@@ -76,6 +77,12 @@ export function ProcessingParamForm({
               <option key={metric} value={metric} />
             ))}
           </datalist>
+        </label>
+
+        <label className="full">
+          单位筛选
+          <input name="unit" value={formState.unit} placeholder="质量判定须限定同一已知单位"
+            onChange={(event) => onChange({ unit: event.target.value })} />
         </label>
 
         <ProcessingTypeSelector

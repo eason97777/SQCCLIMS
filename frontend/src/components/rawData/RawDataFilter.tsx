@@ -33,6 +33,9 @@ export function RawDataFilter({ filters, samples, onChange, onRefresh }: RawData
               onChange={(event) => onChange({ sample_id: event.target.value })}
             >
               <option value="">全部样品</option>
+              {filters.sample_id && !samples.some((s) => String(s.id) === filters.sample_id) && (
+                <option disabled value={filters.sample_id}>样品 #{filters.sample_id}</option>
+              )}
               {samples.map((sample) => (
                 <option key={sample.id} value={sample.id}>
                   {getSampleDisplayLabel(sample)}

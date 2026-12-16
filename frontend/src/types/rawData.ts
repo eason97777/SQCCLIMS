@@ -58,6 +58,7 @@ export type RawDataFile = {
 };
 
 export type RawDataDeletePreview = {
+  impact_digest: string;
   raw_data_code: string;
   raw_data_files: number;
   parsed_data: number;
@@ -66,6 +67,7 @@ export type RawDataDeletePreview = {
 };
 
 export type RawDataFileDeletePreview = {
+  impact_digest: string;
   original_filename: string;
   parsed_data: number;
   parsed_records: number;

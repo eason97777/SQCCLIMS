@@ -21,17 +21,24 @@ from app.features.mes import advance_mes_sample_route, create_mes_route_layer, c
 from app.features.parsing import create_mock_parsed_data, get_parsed_data_detail, get_parsed_data_list, get_parsed_data_records, get_parsed_record_options, parse_raw_data
 from app.features.performance import create_performance_dataset, delete_performance_dataset, get_performance_dataset_files, get_performance_datasets
 from app.features.process_records import lookup_process_sample, save_process_record, search_process_field_suggestions, search_process_layers, search_process_samples
-from app.features.processing import get_processing_results, run_processing
+from app.features import chips, history, reports, spatial
+from app.features.processing import get_measurements, get_processing_results, run_processing
 from app.features.raw_data import create_raw_data, delete_raw_data, delete_raw_data_file, get_raw_data_detail, get_raw_data_list, raw_data_file_row, upload_raw_data_files
 from app.features.samples import create_sample, delete_sample, get_samples, update_sample
-from app.features.summary import get_summary
-from app.deletion import performance_dataset_delete_preview, raw_data_delete_preview, raw_data_file_delete_preview, sample_delete_preview
+from app.features.summary import archive_status, get_project_handoff, get_summary
+from app.deletion import research_preview, performance_dataset_delete_preview, raw_data_delete_preview, raw_data_file_delete_preview, sample_delete_preview
 from app.features.test_data import bulk_create_test_data, create_test_data, delete_test_data, get_test_data
 from app.features.visualization import get_processing_jobs, get_resistance_summary, get_visualization_chart_archive, visualize_parsed_data
 from app.storage import raw_data_upload_file_path, resolve_data_path
 
 
 logger = get_logger("http")
+
+
+def file_disposition(kind, filename):
+    # HTTP headers need an ASCII fallback. Preserve the original name in filename*.
+    fallback = "".join(c if " " <= c <= "~" and c not in '"\\/' else "_" for c in filename)
+    return f"{kind}; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
 
 
 class AppHandler(BaseHTTPRequestHandler):
@@ -153,8 +160,54 @@ class AppHandler(BaseHTTPRequestHandler):
         # app.auth.authorize allowlist) so the login screen can validate tokens.
         if method == "GET" and path == "/api/auth/me":
             return self.send_json(auth_status(self.headers))
+        if method == "GET" and path.startswith("/api/test-data/") and path.endswith("/delete-preview"):
+            key = self.path_id(path[:-len("/delete-preview")], "/api/test-data/")
+            return self.send_json(research_preview("test_data", key))
+        if method == "GET" and path.startswith("/api/characterization-files/") and path.endswith("/delete-preview"):
+            key = self.path_id(path[:-len("/delete-preview")], "/api/characterization-files/")
+            return self.send_json(research_preview("characterization_files", key))
         if method == "GET" and path == "/api/summary":
             return self.send_json(get_summary())
+        if path == "/api/research-history":
+            if method == "GET":
+                return self.send_json(history.get_history(query))
+            if method == "POST":
+                return self.send_json(history.add_history(self.read_json()), status=201)
+        if path == "/api/spatial":
+            if method == "GET":
+                return self.send_json(spatial.get_spatial(query))
+            if method == "POST":
+                return self.send_json(spatial.add_spatial(self.read_json()), status=201)
+        if path == "/api/chips":
+            if method == "GET":
+                return self.send_json(chips.get_chips(query))
+            if method == "POST":
+                return self.send_json(chips.create_chip(self.read_json()), status=201)
+        if method == "GET" and path.startswith("/api/chips/") and path.endswith("/results"):
+            key = self.path_id(path[:-len("/results")], "/api/chips/")
+            return self.send_json(chips.get_chip_results(key, query))
+        if method == "POST" and path == "/api/chip-test-imports/preview":
+            return self.send_json(chips.preview_import(self.read_json()))
+        if method == "POST" and path == "/api/chip-test-imports":
+            return self.send_json(chips.commit_import(self.read_json()), status=201)
+        if method == "GET" and path.startswith("/api/performance-files/") and path.endswith("/download"):
+            key = self.path_id(path[:-len("/download")], "/api/performance-files/")
+            record, target = chips.performance_file(key)
+            return self.send_original_file(record, target)
+        if method == "GET" and path == "/api/measurements":
+            return self.send_json(get_measurements(query))
+        if path == "/api/research-reports":
+            if method == "GET":
+                return self.send_json(reports.list_reports())
+            if method == "POST":
+                return self.send_json(reports.create_report(self.read_json()), status=201)
+        if method == "GET" and path.startswith("/api/research-reports/"):
+            return self.send_json(reports.get_report(self.path_id(path, "/api/research-reports/")))
+        if method == "GET" and path.startswith("/api/samples/") and path.endswith("/archive-status"):
+            key = self.path_id(path[:-len("/archive-status")], "/api/samples/")
+            return self.send_json(archive_status(key))
+        if method == "GET" and path == "/api/project-handoff":
+            return self.send_json(get_project_handoff())
         if method == "GET" and path == "/api/samples":
             return self.send_json(get_samples(query))
         if method == "POST" and path == "/api/samples":
@@ -199,7 +252,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if method == "PUT":
                 return self.send_json(update_sample(sample_id, self.read_json()))
             if method == "DELETE":
-                return self.send_json(delete_sample(sample_id))
+                return self.send_json(delete_sample(sample_id, self.headers.get("X-Impact-Digest")))
 
         if method == "GET" and path == "/api/process-records/sample-lookup":
             if query.get("mode", [""])[0] == "suggestions":
@@ -228,7 +281,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return self.send_json(bulk_create_test_data(self.read_json()), status=201)
         if path.startswith("/api/test-data/") and method == "DELETE":
             record_id = self.path_id(path, "/api/test-data/")
-            return self.send_json(delete_test_data(record_id))
+            return self.send_json(delete_test_data(record_id, self.headers.get("X-Impact-Digest")))
 
         raw_data_path = path.rstrip("/") if path != "/" else path
         if method == "GET" and raw_data_path == "/api/raw-data":
@@ -255,7 +308,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if method == "GET" and len(parts) == 1:
                 return self.send_json(get_raw_data_detail(raw_data_id))
             if method == "DELETE" and len(parts) == 1:
-                return self.send_json(delete_raw_data(raw_data_id))
+                return self.send_json(delete_raw_data(raw_data_id, self.headers.get("X-Impact-Digest")))
 
         if path.startswith("/api/raw-data-files/"):
             suffix = path.replace("/api/raw-data-files/", "", 1).strip("/")
@@ -267,7 +320,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self.send_json(raw_data_file_delete_preview(file_id))
             if method == "DELETE":
                 file_id = self.path_id(path, "/api/raw-data-files/")
-                return self.send_json(delete_raw_data_file(file_id))
+                return self.send_json(delete_raw_data_file(file_id, self.headers.get("X-Impact-Digest")))
 
         if path.startswith("/api/outputs/") and method == "GET":
             return self.serve_output(path)
@@ -327,7 +380,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self.send_json(get_characterization_file(file_id))
             if method == "DELETE":
                 file_id = self.path_id(path, "/api/characterization-files/")
-                return self.send_json(delete_characterization_file(file_id))
+                return self.send_json(delete_characterization_file(file_id, self.headers.get("X-Impact-Digest")))
 
         if method == "GET" and path == "/api/performance-datasets":
             return self.send_json(get_performance_datasets(query))
@@ -344,7 +397,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self.send_json(performance_dataset_delete_preview(dataset_id))
             if method == "DELETE":
                 dataset_id = self.path_id(path, "/api/performance-datasets/")
-                return self.send_json(delete_performance_dataset(dataset_id))
+                return self.send_json(delete_performance_dataset(dataset_id, self.headers.get("X-Impact-Digest")))
 
         if method == "GET" and path == "/api/process-results":
             return self.send_json(get_processing_results())
@@ -371,17 +424,10 @@ class AppHandler(BaseHTTPRequestHandler):
         if preview_type == "text":
             content_type = content_type if content_type.startswith("text/") else "text/plain"
         disposition_type = "inline" if inline else "attachment"
-        filename = record["original_filename"]
-        quoted_filename = quote(filename)
-        safe_filename = filename.replace("\\", "_").replace('"', "'")
-
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(target.stat().st_size))
-        self.send_header(
-            "Content-Disposition",
-            f"{disposition_type}; filename=\"{safe_filename}\"; filename*=UTF-8''{quoted_filename}",
-        )
+        self.send_header("Content-Disposition", file_disposition(disposition_type, record["original_filename"]))
         self.end_headers()
         with target.open("rb") as handle:
             shutil.copyfileobj(handle, self.wfile)
@@ -449,18 +495,14 @@ class AppHandler(BaseHTTPRequestHandler):
         if not target.is_file():
             raise LookupError("raw data file not found on disk")
 
-        content_type = record.get("mime_type") or self.guess_content_type(target)
-        filename = record["original_filename"]
-        quoted_filename = quote(filename)
-        safe_filename = filename.replace("\\", "_").replace('"', "'")
+        return self.send_original_file(record, target)
 
+    def send_original_file(self, record, target):
+        content_type = record.get("mime_type") or self.guess_content_type(target)
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(target.stat().st_size))
-        self.send_header(
-            "Content-Disposition",
-            f"attachment; filename=\"{safe_filename}\"; filename*=UTF-8''{quoted_filename}",
-        )
+        self.send_header("Content-Disposition", file_disposition("attachment", record["original_filename"]))
         self.end_headers()
         with target.open("rb") as handle:
             shutil.copyfileobj(handle, self.wfile)

@@ -217,7 +217,19 @@ them. The handler dispatches to the functions named below.
 | `characterization.py` | Characterization collections + files; preview/download; tree. | `GET`/`POST /api/characterization-files`→`get_characterization_files`/`create_characterization_files`; `GET`/`DELETE /api/characterization-files/{id}`→`get_characterization_file`/`delete_characterization_file`; `…/{id}/preview`,`…/{id}/download`→handler; `POST`/`GET /api/characterization-collections[/{id}]`→`create_characterization_collection`/`get_characterization_collection`; `GET /api/characterization/samples`→`get_characterization_samples`; `GET /api/samples/{id}/characterization-tree`→`get_characterization_tree` |
 | `performance.py` | Performance datasets and their files. | `GET`/`POST /api/performance-datasets`→`get_performance_datasets`/`create_performance_dataset`; `GET …/{id}/files`→`get_performance_dataset_files`; `DELETE …/{id}`→`delete_performance_dataset` |
 | `processing.py` | Analysis over the measurements view (manual and parsed numeric records). | `POST /api/process`→`run_processing`; `GET /api/process-results`→`get_processing_results` |
-| `summary.py` | Dashboard summary counts. | `GET /api/summary`→`get_summary` |
+| `summary.py` | Dashboard counts and [sample handoff](../specs/012-project-handoff/contracts/api.md) across projects. | `GET /api/summary`→`get_summary`, `GET /api/project-handoff`→`get_project_handoff` |
+
+### Research workflow additions
+
+| Module | Responsibility | Routes |
+|---|---|---|
+| history.py | Project and sample profiles, methods, plans, steps and time-scoped histories | GET/POST /api/research-history |
+| spatial.py | Layout versions, sites, evidence, revisions and verified sequence mapping | GET/POST /api/spatial |
+| chips.py | Explicit identity and revisions, file preview and atomic import, runs and original download | GET/POST /api/chips, GET /api/chips/{id}/results, POST /api/chip-test-imports/preview and /api/chip-test-imports, GET /api/performance-files/{id}/download |
+| reports.py | Stage comparisons and Chip evidence selection, snapshot reads | GET/POST /api/research-reports, GET /api/research-reports/{id} |
+| processing.py and summary.py | Active measurement rows and source counts, archive verification | GET /api/measurements, GET /api/samples/{id}/archive-status |
+
+See the [research contract](../specs/013-research-workflows/contracts/api.md) for role requirements and input semantics.
 
 ### Delete-preview endpoints (handler → `app/deletion.py`)
 - `GET /api/samples/{id}/delete-preview` → `sample_delete_preview`

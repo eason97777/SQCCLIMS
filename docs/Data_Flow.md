@@ -208,8 +208,16 @@ restores from the archive/backup, guided by `deletion_audit`.
 | `parsed_data` (no direct delete; removed via parent cascade) | Strong | parsed_records (after migration) | generated outputs | DB backup |
 | `characterization` file/collection | Strong | collection → files | yes | archive + DB backup |
 | `performance_datasets` | Strong | dataset files | yes | archive + DB backup |
-| `test_data` (one point) | Simple | none | none | DB backup / `deletion_audit` |
+| `test_data` | Simple for a leaf, Strong with research dependents | observation revisions and dependent reports | none | DB backup and audit |
+| research profiles, plans, steps and maps | via sample | associated sites and observations | none | parent backup and audit |
+| chips and revisions | via sample | runs, results and observations | none | parent backup and audit |
+| chip results | via dataset or sample | remove runs only when no other dataset contributes | performance originals via owner | archive, backup and audit |
+| observation revisions | via sample or original source | dependent reports, including other samples | via source | backup and parent audit |
+| research reports | via sample, included evidence or candidate result | report participant links | none | DB backup and individual report audit |
+| research methods | no hard delete | immutable versions retained | none | DB backup |
 | `mes_route_step` | Strong | clears template reference, retains actual steps and events | none | DB backup and audit |
+
+For 013, the final confirmation uses the digest from the reviewed preview. The API validates the original and research child identities under BEGIN IMMEDIATE. Missing or changed required digests raise a conflict. The UI discloses the affected sample and report IDs before deletion. See [the contract](../specs/013-research-workflows/contracts/api.md).
 
 ## Backup & restore operations
 

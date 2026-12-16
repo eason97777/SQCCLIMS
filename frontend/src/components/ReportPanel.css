@@ -1,0 +1,82 @@
+.report-panel, .report-panel > .panel, .report-panel form, .report-panel label,
+.report-fields, .report-distributions {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.report-panel > .panel {
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.report-panel h3, .report-panel h4, .report-panel p { margin: 0; }
+.report-panel label { gap: 5px; }
+.report-panel p, .report-panel small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.report-panel [role="alert"] { color: var(--danger); }
+.report-panel summary { color: var(--primary-dark); cursor: pointer; }
+.report-panel .table-wrap { max-height: 440px; }
+.report-panel td details[open] {
+  white-space: normal;
+  width: min(370px, 70vw);
+}
+.report-fields, .report-distributions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+.report-actions, .report-choices, .report-counts, .report-choices label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.report-actions :is(select, input) { flex: 1 1 250px; min-width: 0; }
+.report-choices {
+  max-height: 150px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.report-choices label { cursor: pointer; gap: 6px; }
+.report-choices input {
+  width: 16px;
+  min-height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.report-counts > div {
+  flex: 1 1 80px;
+  padding: 10px;
+  color: var(--muted);
+  background: var(--surface-alt);
+  border-radius: 6px;
+}
+.report-counts strong {
+  display: block;
+  font-size: 20px;
+  color: var(--primary-dark);
+  margin-top: 6px;
+}
+.report-detail { border-top: 1px solid var(--line); padding-block: 8px; }
+.report-distributions article {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+}
+.report-bars {
+  display: flex;
+  gap: 3px;
+  align-items: end;
+  height: 75px;
+  margin-block: 10px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(transparent 49%, var(--surface-alt) 50%, transparent 51%);
+}
+.report-bars span {
+  flex: 1;
+  background: var(--primary);
+  border-radius: 3px 3px 0 0;
+}

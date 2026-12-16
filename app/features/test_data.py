@@ -1,3 +1,4 @@
+from app.deletion import require_delete_checkpoint, clear_research_dependencies
 from app.db import db_session, record_deletion
 from app.validation import now_iso, optional_text, parse_float, require_text, row_dict, rows_dict
 
@@ -82,7 +83,7 @@ def resolve_test_sample_id(conn, payload):
 def normalize_test_record(conn, payload):
     sample_id = resolve_test_sample_id(conn, payload)
 
-    measured_at = optional_text(payload, "measured_at") or now_iso()
+    measured_at = optional_text(payload, "measured_at")
     value = parse_float(payload.get("numeric_value"), "numeric_value")
     if value is None:
         raise ValueError("numeric_value is required")
@@ -146,11 +147,11 @@ def bulk_create_test_data(payload):
                     """
                     INSERT INTO test_data (
                         sample_id, test_name, metric_name, numeric_value, unit,
-                        measured_at, operator, environment, raw_note, created_at
+                        measured_at, operator, environment, raw_note, created_at, entry_source
                     )
                     VALUES (
                         :sample_id, :test_name, :metric_name, :numeric_value, :unit,
-                        :measured_at, :operator, :environment, :raw_note, :created_at
+                        :measured_at, :operator, :environment, :raw_note, :created_at, 'bulk'
                     )
                     """,
                     record,
@@ -161,11 +162,14 @@ def bulk_create_test_data(payload):
 
     return {"inserted": len(inserted), "errors": errors}
 
-def delete_test_data(record_id):
+def delete_test_data(record_id, impact_digest=None):
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM test_data WHERE id = ?", (record_id,)).fetchone()
         if row is None:
             raise LookupError("test data not found")
+        require_delete_checkpoint()
+        clear_research_dependencies(conn, "test_data", record_id, impact_digest)
         record_deletion(conn, "test_data", row)
         cursor = conn.execute("DELETE FROM test_data WHERE id = ?", (record_id,))
         if cursor.rowcount == 0:

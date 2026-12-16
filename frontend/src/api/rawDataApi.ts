@@ -48,8 +48,8 @@ export function parseRawData(rawDataId: string | number, parserName = "resistanc
   );
 }
 
-export function deleteRawData(rawDataId: string | number) {
-  return apiClient.delete<DeleteResponse>(`/api/raw-data/${rawDataId}`);
+export function deleteRawData(rawDataId: string | number, digest: string) {
+  return apiClient.delete<DeleteResponse>(`/api/raw-data/${rawDataId}`, digest);
 }
 
 export function getRawDataDeletePreview(rawDataId: string | number) {
@@ -60,8 +60,8 @@ export function rawDataFileDownloadUrl(fileId: string | number) {
   return apiClient.buildUrl(`/api/raw-data-files/${fileId}/download`);
 }
 
-export function deleteRawDataFile(fileId: string | number) {
-  return apiClient.delete<DeleteRawDataFileResponse>(`/api/raw-data-files/${fileId}`);
+export function deleteRawDataFile(fileId: string | number, digest: string) {
+  return apiClient.delete<DeleteRawDataFileResponse>(`/api/raw-data-files/${fileId}`, digest);
 }
 
 export function getRawDataFileDeletePreview(fileId: string | number) {

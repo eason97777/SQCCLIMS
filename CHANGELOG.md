@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add versioned research history, sample-specific layouts, explicit evidence, reviewed Chip CSV imports and stage or Chip report snapshots. Include a [synthetic walkthrough](specs/013-research-workflows/acceptance.md).
+- Upgrade client and backend together for migrations 010–014. Strong deletes check the reviewed impact digest. Measurement processing separates units. New performance uploads require a test type and characterization collections require a category.
+
+- Add a [project handoff panel](specs/012-project-handoff/spec.md) to the dashboard. Filter samples across projects, review unlinked submissions and open existing measurements, characterization files and file archives. Keep the selected sample on entry and preserve UTF-8 filenames on authenticated downloads.
+
 - Integrate the 004 artifact list and legacy performance redirects with the 008 architecture baseline.
 - Bind submitted process records to actual MES sample steps. Roll out the UI and API together. Existing route clients must send sample_step_id for records and expected_sample_step_id for skip. No inferred historical links. Add oxidation entry and read-only route lookup.
 

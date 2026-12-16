@@ -20,6 +20,7 @@ export type ProcessingRequest = {
   sample_id?: string | number | null;
   parameters?: {
     metric_name?: string;
+    unit?: string;
     lower_limit?: string | number;
     upper_limit?: string | number;
   };

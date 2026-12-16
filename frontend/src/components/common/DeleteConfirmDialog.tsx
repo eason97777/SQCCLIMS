@@ -16,7 +16,7 @@ type DeleteConfirmDialogProps = {
   previewLines?: DeletePreviewLine[];
   /** Strong tier: whether the preview request is still loading. */
   loading?: boolean;
-  /** Error from fetching the preview (delete is still allowed). */
+  /** A failed preview blocks confirmation. */
   error?: string;
   /** Whether the actual delete request is running. */
   deleting?: boolean;
@@ -70,7 +70,7 @@ export function DeleteConfirmDialog({
 
           {error ? (
             <p className="delete-confirm-error">
-              无法获取删除影响范围：{error}。仍可继续删除。
+              无法获取删除影响范围：{error}。请取消并重新预览。
             </p>
           ) : null}
 
@@ -104,7 +104,7 @@ export function DeleteConfirmDialog({
             type="button"
             className="danger-button"
             onClick={onConfirm}
-            disabled={deleting || loading}
+            disabled={deleting || loading || Boolean(error)}
           >
             {deleting ? "删除中…" : confirmLabel}
           </button>

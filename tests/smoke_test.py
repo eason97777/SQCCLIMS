@@ -82,7 +82,11 @@ def http_post(url: str, payload: dict, timeout: float = 5.0):
 
 
 def http_delete(url: str, timeout: float = 5.0):
-    req = urllib.request.Request(url, method="DELETE")
+    headers = {}
+    if "/mes-route-steps/" not in url:
+        _, preview = http_get(url + "/delete-preview")
+        headers["X-Impact-Digest"] = json.loads(preview)["impact_digest"]
+    req = urllib.request.Request(url, method="DELETE", headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         body = resp.read().decode("utf-8")
         return resp.status, body
@@ -106,6 +110,7 @@ def http_post_status(url: str, payload: dict, timeout: float = 10.0):
 # GET endpoints that must answer 200 with a JSON body on an empty database.
 READ_ENDPOINTS = [
     "/api/summary",
+    "/api/project-handoff",
     "/api/samples",
     "/api/test-data",
     "/api/raw-data",
@@ -354,7 +359,7 @@ def check_artifacts_view() -> tuple[list[str], list[str]]:
     return passes, failures
 
 
-def upload_fixture(url, fields, filename, data):
+def upload_fixture(url, fields, filename, data, token=None):
     boundary = "sqcclims-smoke-boundary"
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'
              for key, value in fields.items()]
@@ -362,8 +367,40 @@ def upload_fixture(url, fields, filename, data):
                  f'\r\nContent-Type: text/csv\r\n\r\n{data}\r\n--{boundary}--\r\n')
     req = urllib.request.Request(url, data="".join(parts).encode(), method="POST",
                                  headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(req, timeout=10) as response:
         return json.loads(response.read())
+
+
+def check_handoff_downloads(base, passes):
+    """A viewer can retrieve the exact source bytes for a scoped sample."""
+    api = base + "/api/"
+
+    def call(path, payload=None, token="read"):
+        return urllib.request.urlopen(urllib.request.Request(
+            api + path, data=json.dumps(payload).encode() if payload else None,
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        ), timeout=10)
+
+    with call("samples", dict(sample_code="FILES", name="demo", category="CD", batch="01"), "write") as res:
+        sid = json.load(res)["id"]
+    with call("raw-data", dict(sample_id=sid, raw_data_name="CD", data_type="generic_file"), "write") as res:
+        rid = json.load(res)["id"]
+    for path, fields, source, name in (
+        ("characterization-files", {"sample_id": sid, "category": "image"}, "characterization-files", "表征.csv"),
+        (f"raw-data/{rid}/files", {}, "raw-data-files", "原始.csv"),
+    ):
+        result = upload_fixture(api + path, fields, name, "CD,0", token="write")
+        file_id = result["ids"][0] if "ids" in result else result["files"][0]["id"]
+        if source == "characterization-files":
+            with call(f"{source}/{file_id}/delete-preview") as preview:
+                if json.load(preview)["report_ids"]:
+                    raise AssertionError("unrelated characterization file has report dependencies")
+        with call(f"{source}/{file_id}/download") as res:
+            if res.read() != b"CD,0" or urllib.parse.quote(name) not in res.headers["Content-Disposition"]:
+                raise AssertionError(f"{source} original content or filename changed")
+        passes.append(f"viewer retrieves {source} with original UTF-8 filename and zero value")
 
 
 def check_reparse_and_recovery(base, root, passes, failures):
@@ -413,10 +450,24 @@ def check_reparse_and_recovery(base, root, passes, failures):
         return
     passes.append("verified single-file cleanup")
 
+    _, snapshot = http_get(base + "/api/project-handoff")
+    before = {item["sample_id"]: item for item in json.loads(snapshot)}
     fields = {"sample_id": sid}
-    perf = upload_fixture(base + "/api/performance-datasets", dict(fields, dataset_name="demo"),
+    perf = upload_fixture(base + "/api/performance-datasets", dict(fields, test_type="demo"),
                           "perf.csv", "value,1")
-    char = upload_fixture(base + "/api/characterization-files", fields, "sample.csv", "value,2")
+    char = upload_fixture(base + "/api/characterization-files", dict(fields, category="image"), "sample.csv", "value,2")
+    _, handoff = http_get(base + "/api/project-handoff")
+    after = {item["sample_id"]: item for item in json.loads(handoff)}
+    row = after.pop(sid)
+    previous = before.pop(sid)
+    if before != after or row != dict(previous, performance_count=1, characterization_count=1):
+        failures.append("late uploads changed unrelated handoff records or counts")
+    counts = (row["raw_count"], row["raw_file_count"], row["characterization_count"],
+              row["performance_count"], row["manual_count"])
+    if counts != (2, 2, 1, 1, 0):
+        failures.append(f"handoff source counts after reparse and file deletion: {counts}")
+    else:
+        passes.append("handoff separates empty archives, files and performance folders after reparse")
     manifest = root / "archive" / "manifest.jsonl"
     offline = manifest.with_suffix(".offline")
     manifest.rename(offline)
@@ -527,10 +578,13 @@ def smoke_server(entrypoint: Path, port: int, tmp: str, *, auth: bool):
 def check_mes_steps(base, conn, root, passes):
     """Use real HTTP calls against a temporary, authenticated JJtest database."""
     def request(path, data=None, role="write", method=None, expect=(200, 201)):
+        headers = {"Authorization": "Bearer " + role, "Content-Type": "application/json"}
+        if method == "DELETE" and role == "delete":
+            headers["X-Impact-Digest"] = request(path + "/delete-preview", role="read")["impact_digest"]
         req = urllib.request.Request(
             base + "/api/" + path, method=method,
             data=None if data is None else json.dumps(data).encode(),
-            headers={"Authorization": "Bearer " + role, "Content-Type": "application/json"},
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(req, timeout=10) as response:
@@ -576,12 +630,22 @@ def check_mes_steps(base, conn, root, passes):
     require(route_for(first)["current_sample_step_id"] == steps[0]["id"],
             "MES rejects missing step, wrong layer and unauthorized submits")
     draft = request(post, dict(initial, status="draft"))
+    request("project-handoff", role="unknown", expect=(401,))
+    pending = request("project-handoff", role="read")
+    require(len(pending) == 1 and pending[0]["sample_id"] == sid
+            and (pending[0]["draft_count"], pending[0]["unlinked_count"], pending[0]["linked_count"])
+            == (1, 1, 0), "viewer sees drafts separately from unlinked submissions")
     final = dict(initial, id=draft["id"])
     request(post, final, method="PUT")
     request(post, final, method="PUT")
     request(post, dict(final, status="draft"), method="PUT", expect=(409,))
     require(route_for(first)["current_sample_step_id"] == steps[1]["id"],
             "MES draft and identical PUT replay complete only one step")
+
+    current = request("project-handoff", role="read")[0]
+    require((current["draft_count"], current["unlinked_count"], current["linked_count"])
+            == (0, 1, 1) and route_for(first)["current_sample_step_id"] == steps[1]["id"],
+            "handoff counts a replayed completion once without advancing the route")
 
     for step in steps[1:5]:
         request(post, submit(first, step))
@@ -649,6 +713,96 @@ def check_mes_steps(base, conn, root, passes):
             conn.execute("SELECT COUNT(*) FROM mes_record_links WHERE sample_step_id=?",
                          (steps[5]["id"],)).fetchone()[0] == 0 and any((root / "backups").glob("*.db")),
             "admin delete removes linked steps and preserves referential integrity")
+
+
+def check_research(base, passes):
+    """Synthetic A-I handoff across roles, scopes, original files and report revisions."""
+    def call(path, body=None, role="read", method=None, digest=None, expected=None):
+        headers = {"Authorization": "Bearer " + role, "Content-Type": "application/json"}
+        if digest:
+            headers["X-Impact-Digest"] = digest
+        req = urllib.request.Request(base + "/api/" + path, method=method, headers=headers,
+                                     data=json.dumps(body).encode() if body is not None else None)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as res:
+                if expected:
+                    raise AssertionError(f"{path} unexpectedly succeeded")
+                if path.endswith("/download"):
+                    return res.read()
+                return json.load(res)
+        except urllib.error.HTTPError as exc:
+            if exc.code != expected:
+                raise AssertionError(f"{path} {exc.code} {exc.read()}") from exc
+
+    def post(path, **body):
+        return call(path, body, role="write")
+
+    def check(ok, label):
+        if not ok:
+            raise AssertionError(label)
+        passes.append(label)
+
+    sid = post("samples", sample_code="LAB", name="demo", category="CD", batch="01")["id"]
+    fields = dict(sample_id=sid, operator="demo")
+    scope = f"?sample_id={sid}"
+    call("research-history", fields, expected=403)
+    call("spatial" + scope, role="unknown", expected=401)
+    chip = post("chips", **fields, chip_uid="C1", design="v1", selection="selected")
+    cid = chip["id"]
+    step = post("research-history", **fields, action="step", name="Lab", request_uid="step-one",
+                instruction="Inspect", performed_at="2026-01-01T12:00:00Z", parameters={"dose": 0})
+    history = call("research-history" + scope)
+    check(history["steps"][0]["id"] == step["id"] and call("chips" + scope)[0]["id"] == cid,
+          "research history and chip identity are scoped and role gated")
+    layout = post("spatial", **fields, action="map", version="v1", origin="0", orientation="XY", unit="um")
+    site = post("spatial", **fields, action="site", map_id=layout["id"], layer="L", name="A", x=0, y=1)
+    value = post("test-data", **fields, test_name="demo", metric_name="CD", numeric_value=0, unit="nm")
+    evidence = post("spatial", **fields, action="observation", step_id=step["id"], site_id=site["id"],
+                    test_data_id=value["id"], kind="inline", scope="chip", chip_id=cid, state="confirmed",
+                    observed_at="2026-01-02T12:00:00Z", mapping_ref="lab")
+    records = call("spatial" + scope + f"&site_id={site['id']}&step_id={step['id']}")["observations"]
+    check(records[0]["id"] == evidence["id"] and records[0]["value"] == 0 and
+          call("measurements" + scope)["counts"]["manual"] == 1, "step and site intersect on the same zero")
+    raw = post("raw-data", **fields, data_type="generic_file")
+    check(raw["raw_data_name"] == raw["raw_data_code"] and not raw["measured_at"], "archive auto-name and unknown time")
+    call("process", dict(method="qc", sample_id=sid, parameters={"metric_name": "CD", "unit": "nm"}), role="write")
+    summary = call("summary")
+    check(summary["chip_count"] == 1 and summary["measurement_counts"]["manual"] == summary["data_count"],
+          "dashboard separates physical chips and manual measurements")
+    first = post("research-reports", sample_ids=[sid], operator="demo", question="CD", metric_name="CD", unit="nm")
+    csv = ("chip_uid,run_uid,channel,condition_key,tested_at,metric,value,unit,valid,invalid_reason\n"
+           "C1,R1,Q0,K1,2026-01-03T08:00:00Z,score,10,au,1,")
+    perf = upload_fixture(base + "/api/performance-datasets", dict(fields, test_type="Q"),
+                          "demo.csv", csv, token="write")
+    file_id = call(f"performance-datasets/{perf['id']}/files")[0]["id"]
+    file_path = f"performance-files/{file_id}/download"
+    call(file_path, role="unknown", expected=401)
+    check(call(file_path) == csv.encode(), "performance original requires authorization and matches input")
+    audit = call(f"samples/{sid}/archive-status")
+    check(audit["verified"] == 1 and audit["empty_archives"] == 1, "archive verification excludes empty records")
+    data = dict(operator="demo", performance_file_id=file_id, format="chip_csv_v1", conditions={"K1": {"profile": "demo"}})
+    preview = post("chip-test-imports/preview", **data)
+    call("chip-test-imports", dict(data, expected_sha256="old"), role="write", expected=409)
+    created = post("chip-test-imports", **data, expected_sha256=preview["sha256"])
+    duplicate = post("chip-test-imports", **data, expected_sha256=preview["sha256"])
+    results = call(f"chips/{cid}/results")
+    check(preview["ready"] == created["inserted"] == duplicate["duplicate"] == len(results) == 1,
+          "preview, hash conflict, atomic import and replay")
+    report = post("research-reports", sample_ids=[sid], design="v1", condition_key="K1", channel="Q0",
+                  metric_name="score", unit="au", source="chip", operator="demo", question="after",
+                  required_kinds=["inline"], fab_parameter="dose", previous_id=first["id"])
+    check(report["result"]["counts"]["included"] == 1 and call(f"research-reports/{first['id']}") == first
+          and call("research-reports")[0]["id"] == report["id"], "chip report reuses evidence and keeps stage history")
+    check(call(f"samples/{sid}/delete-preview")["report_ids"] == [first["id"], report["id"]]
+          and call(f"performance-datasets/{perf['id']}/delete-preview")["report_ids"] == [report["id"]],
+          "sample and dataset previews list only dependent reports")
+    path = f"test-data/{value['id']}"
+    impact = call(path + "/delete-preview")
+    call(path, method="DELETE", role="delete", expected=409)
+    call(path, method="DELETE", role="delete", digest=impact["impact_digest"])
+    call(f"research-reports/{report['id']}", expected=404)
+    check(impact["report_ids"] == [first["id"], report["id"]] and len(call(f"chips/{cid}/results")) == 1,
+          "preview accounts for stage and chip reports, deletion preserves unrelated results")
 
 
 def run() -> int:
@@ -854,6 +1008,16 @@ def run() -> int:
                     check_mes_steps(base, conn, Path(tmp), passes)
             except Exception as exc:  # noqa: BLE001
                 failures.append(f"MES step identity: {type(exc).__name__}: {exc}")
+
+            try:
+                check_handoff_downloads(base, passes)
+            except Exception as exc:
+                failures.append(f"handoff downloads: {type(exc).__name__}: {exc}")
+
+            try:
+                check_research(base, passes)
+            except Exception as exc:
+                failures.append(f"research: {type(exc).__name__}: {exc}")
 
     # Report -----------------------------------------------------------------
     print("\n=== SMOKE RESULTS ===")

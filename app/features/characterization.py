@@ -5,7 +5,7 @@ import app.config as config
 from app.archive import archive_file
 from app.db import connect_db, db_session, record_deletion
 from app.features.samples import get_sample_row
-from app.deletion import remove_files, require_delete_checkpoint
+from app.deletion import clear_research_dependencies, remove_files, require_delete_checkpoint
 from app.storage import resolve_data_path, save_uploaded_file, storage_path_for
 from app.validation import now_iso, optional_text, row_dict, rows_dict, safe_path_part
 
@@ -67,7 +67,9 @@ def create_characterization_collection_record(conn, fields):
 
     sample = get_sample_row(conn, sample_id)
     timestamp = now_iso()
-    category = optional_text(fields, "category") or "未分类"
+    category = optional_text(fields, "category")
+    if not category:
+        raise ValueError("请选择表征分类")
     name = optional_text(fields, "collection_name") or optional_text(fields, "name")
     if not name:
         technique = optional_text(fields, "technique")
@@ -117,6 +119,11 @@ def get_or_create_characterization_collection(conn, fields):
         ).fetchone()
         if row is None:
             raise ValueError("collection_id not found")
+        if fields.get("sample_id") not in (None, "") and str(fields["sample_id"]) != str(row["sample_id"]):
+            raise ValueError("表征数据包与所选样品不一致")
+        category = optional_text(fields, "category")
+        if category and category != row["category"]:
+            raise ValueError("表征分类与已有数据包不一致")
         return row
 
     collection_id = create_characterization_collection_record(conn, fields)
@@ -326,7 +333,7 @@ def create_characterization_files(fields, files):
 
     return {"inserted": len(created), "ids": created, "collection_id": collection["id"]}
 
-def delete_characterization_file(file_id):
+def delete_characterization_file(file_id, impact_digest=None):
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM characterization_files WHERE id = ?", (file_id,)).fetchone()
@@ -334,6 +341,7 @@ def delete_characterization_file(file_id):
             raise LookupError("characterization file not found")
         target = resolve_data_path(row["storage_path"])
         require_delete_checkpoint([target])
+        clear_research_dependencies(conn, "characterization_files", file_id, impact_digest)
         record_deletion(conn, "characterization_files", row)
         conn.execute("DELETE FROM characterization_files WHERE id = ?", (file_id,))
     remove_files([target])

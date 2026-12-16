@@ -28,12 +28,6 @@ type MetricFormState = {
   raw_note: string;
 };
 
-function localDateTimeValue() {
-  const date = new Date();
-  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-  return date.toISOString().slice(0, 16);
-}
-
 function buildInitialState(): MetricFormState {
   return {
     sample_id: "",
@@ -41,7 +35,7 @@ function buildInitialState(): MetricFormState {
     metric_name: "",
     numeric_value: "",
     unit: "",
-    measured_at: localDateTimeValue(),
+    measured_at: "",
     operator: "",
     environment: "",
     raw_note: "",
@@ -87,7 +81,7 @@ export function MetricInputForm({
       metric_name: metricName,
       numeric_value: numericText,
       unit: normalizeWhitespace(formState.unit),
-      measured_at: trimText(formState.measured_at),
+      measured_at: formState.measured_at ? new Date(formState.measured_at).toISOString() : "",
       operator: normalizeWhitespace(formState.operator),
       environment: normalizeWhitespace(formState.environment),
       raw_note: normalizeNoteText(formState.raw_note),

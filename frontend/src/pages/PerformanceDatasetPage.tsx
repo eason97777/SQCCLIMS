@@ -132,7 +132,7 @@ export function PerformanceDatasetPage() {
     setLocalError("");
     setDeleting(true);
     try {
-      await deletePerformanceDataset(dataset.id);
+      await deletePerformanceDataset(dataset.id, preview?.impact_digest ?? "");
       cancelDelete();
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "删除性能数据集失败");

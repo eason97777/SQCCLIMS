@@ -4,13 +4,17 @@ SQCCLIMS is a local **research LIMS** for semiconductor and materials labs. It c
 
 ## Product and delivery
 
-The product goal is to give research teams a shared workspace to organize, reuse and analyze data throughout wafer fabrication, process characterization and final chip testing. Teams can compare experimental runs as they progress and relate chip performance to actual Fab parameters and Inline or Offline observations. Current storage and analysis capabilities are described below. The complete Chip-level workflow is still planned.
+The product goal is to give research teams a shared workspace to organize, reuse and analyze data throughout wafer fabrication, process characterization and final chip testing. Teams can compare experimental runs as they progress and relate chip performance to actual Fab parameters and Inline or Offline observations. Current storage and analysis capabilities are described below. The [research workflow demo](specs/013-research-workflows/acceptance.md) uses explicit sample, chip and evidence mappings with synthetic measurements. Laboratory acceptance is pending.
 
 Start with [product goals](PRODUCT.md), the [product functional requirements](FRS.md), [current status](PROJECT_STATUS.md), [roadmap](ROADMAP.md), [data identity](docs/DATA_DICTIONARY.md) and the [analysis model](docs/ANALYSIS_MODEL.md).
 
 ### Delivery and ownership
 
 Read the [management assessment](MANAGEMENT.md) and [active assignments](PROJECT_STATUS.md#active-work). The [verification guide](CONTRIBUTING.md#verification) and [Windows release checklist](packaging/installer/README_INSTALLER.md) describe separate local, integration and release checks. The headline project FRS is the v0.3.4 handoff text. The two-group analysis is illustrative and experimental planning is outside the present scope.
+
+## Research workflows
+
+The dashboard links to sample history, layout and characterization, measurements, Chip runs and reports. See [the walkthrough](specs/013-research-workflows/acceptance.md) and [contract](specs/013-research-workflows/contracts/api.md). After building the frontend, create an isolated example with `python3 scripts/create_research_demo.py demo-data` in a fresh checkout. Use a new directory outside the repository for local work. Run the server with that same directory.
 
 ## Integration notes
 

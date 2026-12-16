@@ -31,7 +31,7 @@ type PerformanceStoreState = {
     fields: PerformanceDatasetFields,
     files: File[],
   ) => Promise<void>;
-  deletePerformanceDataset: (datasetId: number) => Promise<void>;
+  deletePerformanceDataset: (datasetId: number, digest: string) => Promise<void>;
 };
 
 const DEFAULT_FILTERS: PerformanceFilters = {
@@ -143,12 +143,12 @@ export function usePerformanceStore(): PerformanceStoreState {
   );
 
   const deletePerformanceDataset = useCallback(
-    async (datasetId: number) => {
+    async (datasetId: number, digest: string) => {
       setUploading(true);
       setError("");
 
       try {
-        await deletePerformanceDatasetRequest(datasetId);
+        await deletePerformanceDatasetRequest(datasetId, digest);
         if (selectedDataset?.id === datasetId) {
           setSelectedDataset(null);
           setDatasetFiles([]);

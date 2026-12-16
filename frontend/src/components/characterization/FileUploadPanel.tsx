@@ -20,10 +20,6 @@ type UploadState = {
   operator: string;
 };
 
-function todayDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 export function FileUploadPanel({
   selectedCollection,
   uploading = false,
@@ -32,7 +28,7 @@ export function FileUploadPanel({
   const [uploadState, setUploadState] = useState<UploadState>({
     title: "",
     notes: "",
-    captured_at: todayDate(),
+    captured_at: "",
     operator: "",
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -71,7 +67,7 @@ export function FileUploadPanel({
     setUploadState({
       title: "",
       notes: "",
-      captured_at: todayDate(),
+      captured_at: "",
       operator: "",
     });
     setSelectedFiles([]);

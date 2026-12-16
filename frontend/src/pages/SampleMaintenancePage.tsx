@@ -104,7 +104,7 @@ export function SampleMaintenancePage() {
     setLocalError("");
     setDeleting(true);
     try {
-      await deleteSample(sample.id);
+      await deleteSample(sample.id, preview?.impact_digest ?? "");
       if (editingSample?.id === sample.id) {
         setEditingSample(null);
       }

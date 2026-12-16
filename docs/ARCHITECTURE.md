@@ -108,6 +108,14 @@ The artifacts list now exposes both raw and performance sources, with separate f
 - **mes_route_templates → mes_route_layers → mes_route_steps** — reusable route definitions (project → layers → steps).
 - **mes_sample_routes → mes_sample_steps → mes_step_events** — a route instantiated for a sample, its per-step state, and an append-only event history as the sample advances.
 
+### Project handoff
+
+The [handoff query](../specs/012-project-handoff/contracts/api.md) reads one row per sample in a single statement. It aggregates each source separately before joining to samples. A completed MES link distinguishes a bound submission from one awaiting review. Empty raw archives contribute no files. Performance folders alone give no evidence of the number of final tests. The dashboard keeps project, sample search and pending filters in the URL. Detail requests use the sample ID and may reflect later changes. The existing viewer gate covers the query and original file downloads.
+
+### Research records and reports
+
+[013](../specs/013-research-workflows/data-model.md) adds versioned profiles, plans, independent methods and actual steps, explicit Chip and file identities, maps and observation revisions. A new mapping does not rewrite an old report. Correcting the physical Chip mapping puts the linked evidence back into review. Reparse checks use the active batch for the verified file, including in the handoff and report views. Stored snapshots retain their source keys. Deletes recheck the reviewed cascade under a write lock and audit affected snapshots before removal. The research page loads as a separate route bundle.
+
 ### Audit
 
 - **deletion_audit** (`migrations/004`) — every delete that goes through `record_deletion()` writes a JSON snapshot of the row plus table name, primary key, and timestamp, giving lightweight recoverability and an audit trail.

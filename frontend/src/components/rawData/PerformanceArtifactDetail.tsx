@@ -48,7 +48,7 @@ export function PerformanceArtifactDetail({ record, onDeleted }: PerformanceArti
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [pendingDelete, setPendingDelete] = useState(false);
-  const [preview, setPreview] = useState<{ dataset_name: string; files: number } | null>(null);
+  const [preview, setPreview] = useState<{ dataset_name: string; files: number; impact_digest: string } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -104,7 +104,7 @@ export function PerformanceArtifactDetail({ record, onDeleted }: PerformanceArti
   async function confirmDelete() {
     setDeleting(true);
     try {
-      await deletePerformanceDataset(datasetId);
+      await deletePerformanceDataset(datasetId, preview?.impact_digest ?? "");
       cancelDelete();
       onDeleted();
     } catch (err) {

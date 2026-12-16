@@ -47,8 +47,8 @@ export function uploadPerformanceDataset(
   );
 }
 
-export function deletePerformanceDataset(datasetId: string | number) {
-  return apiClient.delete<DeleteResponse>(`/api/performance-datasets/${datasetId}`);
+export function deletePerformanceDataset(datasetId: string | number, digest: string) {
+  return apiClient.delete<DeleteResponse>(`/api/performance-datasets/${datasetId}`, digest);
 }
 
 export function getPerformanceDatasetDeletePreview(datasetId: string | number) {

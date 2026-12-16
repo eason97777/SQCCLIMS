@@ -1,6 +1,7 @@
 export const NAV_ITEMS = [
   { path: "/", label: "总览" },
   { path: "/samples", label: "样品信息库" },
+  { path: "/research", label: "研发记录与报告" },
   { path: "/process-records", label: "工艺记录" },
   { path: "/raw-data", label: "原始数据 / 制品" },
   { path: "/characterization", label: "表征数据中心" },
@@ -19,6 +20,7 @@ export const VIEW_META: Record<string, { title: string; eyebrow: string }> = {
     title: "原始数据",
     eyebrow: "Raw Data",
   },
+  "/research": { title: "研发记录与报告", eyebrow: "Research" },
   "/process-records": {
     title: "工艺记录",
     eyebrow: "Process Record",

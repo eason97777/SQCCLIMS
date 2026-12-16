@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createRawData as createRawDataRequest,
   createMockParsedData,
@@ -7,7 +7,7 @@ import {
   getRawData,
   getRawDataDetail,
   parseRawData,
-  rawDataFileDownloadUrl,
+  downloadRawDataFile as downloadRawDataFileRequest,
   uploadRawDataFiles,
   visualizeParsedData,
 } from "../api/rawDataApi";
@@ -33,14 +33,13 @@ type RawDataStoreState = {
   setFilters: (nextFilters: Partial<RawDataFilters>) => void;
   refreshRawData: () => Promise<void>;
   createRawData: (payload: RawDataPayload) => Promise<RawDataRecord>;
-  loadRawDataDetail: (rawDataId: number) => Promise<RawDataRecord | null>;
   uploadFiles: (rawDataId: number, files: File[]) => Promise<RawDataRecord | null>;
   parseRawDataRecord: (rawDataId: number) => Promise<RawDataRecord | null>;
   createMockParsedResult: (rawDataId: number) => Promise<void>;
   visualizeParsedDataRecord: (parsedDataId: number, payload?: VisualizationPayload) => Promise<void>;
-  deleteRawData: (rawDataId: number) => Promise<void>;
+  deleteRawData: (rawDataId: number, digest: string) => Promise<void>;
   downloadRawDataFile: (fileId: number) => void;
-  deleteRawDataFile: (fileId: number, rawDataId: number) => Promise<void>;
+  deleteRawDataFile: (fileId: number, rawDataId: number, digest: string) => Promise<void>;
   setSelectedRawData: (rawData: RawDataRecord | null) => void;
 };
 
@@ -67,10 +66,11 @@ function parserNameForDataType(dataType: string) {
   throw new Error("当前数据类型暂无 parser");
 }
 
-export function useRawDataStore(): RawDataStoreState {
+export function useRawDataStore(initialFilters: RawDataListParams = {}): RawDataStoreState {
   const [rawData, setRawData] = useState<RawDataRecord[]>([]);
   const [selectedRawData, setSelectedRawData] = useState<RawDataRecord | null>(null);
-  const [filters, setFiltersState] = useState<RawDataFilters>(DEFAULT_FILTERS);
+  const [filters, setFiltersState] = useState<RawDataFilters>({ ...DEFAULT_FILTERS, ...initialFilters });
+  const listRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -78,11 +78,13 @@ export function useRawDataStore(): RawDataStoreState {
   const [error, setError] = useState("");
 
   const refreshRawData = useCallback(async () => {
+    const request = ++listRequest.current;
     setLoading(true);
     setError("");
 
     try {
       const nextRawData = await getRawData(filters);
+      if (request !== listRequest.current) return;
       setRawData(nextRawData);
       setSelectedRawData((current) => {
         if (!current) {
@@ -97,9 +99,12 @@ export function useRawDataStore(): RawDataStoreState {
         return currentRow ? { ...current, ...currentRow } : null;
       });
     } catch (err) {
+      if (request !== listRequest.current) return;
+      setRawData([]);
+      setSelectedRawData(null);
       setError(err instanceof Error ? err.message : "加载 Raw Data 失败");
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }, [filters]);
 
@@ -111,6 +116,9 @@ export function useRawDataStore(): RawDataStoreState {
   }, [refreshRawData]);
 
   const setFilters = useCallback((nextFilters: Partial<RawDataFilters>) => {
+    listRequest.current += 1;
+    setLoading(true);
+    setSelectedRawData(null);
     setFiltersState((current) => ({
       ...current,
       ...nextFilters,
@@ -159,25 +167,6 @@ export function useRawDataStore(): RawDataStoreState {
     },
     [refreshRawData],
   );
-
-  const loadRawDataDetail = useCallback(async (rawDataId: number) => {
-    if (!isValidRawDataId(rawDataId)) {
-      setSelectedRawData(null);
-      return null;
-    }
-
-    setError("");
-
-    try {
-      const detail = await getRawDataDetail(rawDataId);
-      setSelectedRawData(detail);
-      return detail;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "加载 Raw Data 详情失败";
-      setError(message);
-      throw err;
-    }
-  }, []);
 
   const uploadFiles = useCallback(
     async (rawDataId: number, files: File[]) => {
@@ -299,7 +288,7 @@ export function useRawDataStore(): RawDataStoreState {
   }, []);
 
   const deleteRawData = useCallback(
-    async (rawDataId: number) => {
+    async (rawDataId: number, digest: string) => {
       if (!isValidRawDataId(rawDataId)) {
         setSelectedRawData(null);
         return;
@@ -309,7 +298,7 @@ export function useRawDataStore(): RawDataStoreState {
       setError("");
 
       try {
-        await deleteRawDataRequest(rawDataId);
+        await deleteRawDataRequest(rawDataId, digest);
         setSelectedRawData((current) => (current?.id === rawDataId ? null : current));
         await refreshRawData();
       } catch (err) {
@@ -323,12 +312,18 @@ export function useRawDataStore(): RawDataStoreState {
     [refreshRawData],
   );
 
-  const downloadRawDataFile = useCallback((fileId: number) => {
-    window.location.href = rawDataFileDownloadUrl(fileId);
-  }, []);
+  const downloadRawDataFile = useCallback(async (fileId: number) => {
+    setError("");
+    try {
+      const file = selectedRawData?.files?.find((item) => item.id === fileId);
+      await downloadRawDataFileRequest(fileId, file?.original_filename);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "原件下载失败");
+    }
+  }, [selectedRawData]);
 
   const deleteRawDataFile = useCallback(
-    async (fileId: number, rawDataId: number) => {
+    async (fileId: number, rawDataId: number, digest: string) => {
       if (!isValidRawDataId(rawDataId)) {
         setSelectedRawData(null);
         return;
@@ -338,7 +333,7 @@ export function useRawDataStore(): RawDataStoreState {
       setError("");
 
       try {
-        const result = await deleteRawDataFileRequest(fileId);
+        const result = await deleteRawDataFileRequest(fileId, digest);
         const detail = result.raw_data ?? await getRawDataDetail(rawDataId);
         setSelectedRawData(detail);
         await refreshRawData();
@@ -365,7 +360,6 @@ export function useRawDataStore(): RawDataStoreState {
     setFilters,
     refreshRawData,
     createRawData,
-    loadRawDataDetail,
     uploadFiles,
     parseRawDataRecord,
     createMockParsedResult,

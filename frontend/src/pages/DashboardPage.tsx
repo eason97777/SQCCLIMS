@@ -1,3 +1,4 @@
+import { ProjectHandoff } from "../components/ProjectHandoff";
 import { useDashboardStore } from "../stores/dashboardStore";
 import { getSampleDisplayCode } from "../utils/sampleFields";
 import { formatDateTime } from "../utils/formatDate";
@@ -17,16 +18,18 @@ export function DashboardPage() {
           <strong>{summary?.sample_count ?? 0}</strong>
         </article>
         <article className="kpi-card">
-          <span>数据记录</span>
-          <strong>{summary?.data_count ?? 0}</strong>
+          <span>原件</span>
+          <strong>{summary?.original_count ?? 0}</strong>
         </article>
         <article className="kpi-card">
-          <span>指标类型</span>
-          <strong>{summary?.metric_count ?? 0}</strong>
+          <span>测量数值</span>
+          <strong>{summary?.measurement_counts.total ?? 0}</strong>
+          <small>手录及导入 {summary?.data_count ?? 0} · 解析 {summary?.measurement_counts.parsed ?? 0}</small>
         </article>
         <article className="kpi-card">
-          <span>分析结果</span>
-          <strong>{summary?.result_count ?? 0}</strong>
+          <span>独立 Chip</span>
+          <strong>{summary?.chip_count ?? 0}</strong>
+          <small>测试 {summary?.chip_run_count ?? 0} 轮 · 结果 {summary?.chip_result_count ?? 0} 条</small>
         </article>
       </div>
 
@@ -43,6 +46,8 @@ export function DashboardPage() {
           </div>
         </section>
       ) : null}
+
+      <ProjectHandoff />
 
       <div className="two-column dashboard-two-column">
         <section className="panel">
@@ -70,7 +75,7 @@ export function DashboardPage() {
 
         <section className="panel">
           <div className="panel-header">
-            <h3>最近数据</h3>
+            <h3>最近手录与导入 · {summary?.metric_count ?? 0} 种指标</h3>
           </div>
           <div className="table-wrap compact">
             <table>
@@ -115,7 +120,7 @@ export function DashboardPage() {
 
       <section className="panel history-panel">
         <div className="panel-header">
-          <h3>最近分析结果</h3>
+          <h3>分析结果 {summary?.result_count ?? 0} · 研究报告 {summary?.research_report_count ?? 0}</h3>
         </div>
         {loading ? (
           <div className="empty-row">加载中...</div>

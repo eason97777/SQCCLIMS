@@ -1,0 +1,1 @@
+ALTER TABLE chip_results ADD COLUMN operator TEXT NOT NULL DEFAULT '';

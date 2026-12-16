@@ -139,6 +139,7 @@ def sample_delete_preview(sample_id):
     from app.db import db_session
 
     with db_session() as conn:
+        conn.execute("BEGIN")
         sample = conn.execute(
             "SELECT id, sample_display_code FROM samples WHERE id = ?",
             (sample_id,),
@@ -149,6 +150,7 @@ def sample_delete_preview(sample_id):
         uploads, outputs = collect_sample_file_paths(conn, sample_id)
         files_total = len(uploads) + len(outputs)
         return {
+            **_research_impact(conn, "samples", sample_id),
             "sample_display_code": sample["sample_display_code"],
             "test_data": _count(
                 conn, "SELECT COUNT(*) AS count FROM test_data WHERE sample_id = ?", (sample_id,)
@@ -196,6 +198,7 @@ def raw_data_delete_preview(raw_data_id):
     from app.db import db_session
 
     with db_session() as conn:
+        conn.execute("BEGIN")
         raw_data = conn.execute(
             "SELECT id, raw_data_code FROM raw_data WHERE id = ?",
             (raw_data_id,),
@@ -228,6 +231,7 @@ def raw_data_delete_preview(raw_data_id):
         )
 
         return {
+            **_research_impact(conn, "raw_data", raw_data_id),
             "raw_data_code": raw_data["raw_data_code"],
             "raw_data_files": len(file_rows),
             "parsed_data": _count(
@@ -247,6 +251,7 @@ def performance_dataset_delete_preview(dataset_id):
     from app.db import db_session
 
     with db_session() as conn:
+        conn.execute("BEGIN")
         dataset = conn.execute(
             "SELECT id, dataset_name FROM performance_datasets WHERE id = ?",
             (dataset_id,),
@@ -260,6 +265,7 @@ def performance_dataset_delete_preview(dataset_id):
             (dataset_id,),
         )
         return {
+            **_research_impact(conn, "performance_datasets", dataset_id),
             "dataset_name": dataset["dataset_name"],
             "files": files,
         }
@@ -273,6 +279,7 @@ def raw_data_file_delete_preview(file_id):
     from app.db import db_session
 
     with db_session() as conn:
+        conn.execute("BEGIN")
         file_record = conn.execute(
             "SELECT id, raw_data_id, original_filename, file_path FROM raw_data_files WHERE id = ?",
             (file_id,),
@@ -295,6 +302,7 @@ def raw_data_file_delete_preview(file_id):
             1 for p in paths if _is_under_live_store(p) and p.is_file()
         )
         return {
+            **_research_impact(conn, "raw_data_files", file_id),
             "original_filename": file_record["original_filename"],
             "parsed_data": _count(
                 conn, "SELECT COUNT(*) AS count FROM parsed_data WHERE raw_data_id = ?", (raw_data_id,)
@@ -304,3 +312,128 @@ def raw_data_file_delete_preview(file_id):
             ),
             "files_total": files_total,
         }
+
+
+def research_preview(entity, key):
+    from app.db import db_session
+    with db_session() as conn:
+        conn.execute("BEGIN")
+        return _research_impact(conn, entity, key)
+
+
+def _research_impact(conn, entity, key):
+    """Match immutable input identities, including withdrawn revisions and excluded candidates."""
+    import hashlib
+    import json
+
+    if entity not in {"samples", "raw_data", "raw_data_files", "performance_datasets",
+                      "characterization_files", "test_data"}:
+        raise ValueError("未知删除对象")
+    row = conn.execute(f"SELECT * FROM {entity} WHERE id=?", (key,)).fetchone()
+    if not row:
+        raise LookupError("找不到删除对象")
+    affected = {}
+    raw_id = None
+    if entity in ("raw_data", "raw_data_files"):
+        raw_id = key if entity == "raw_data" else row["raw_data_id"]
+        obs = conn.execute("""SELECT * FROM observations WHERE parsed_record_id IN
+                              (SELECT id FROM parsed_records WHERE raw_data_id=?)""", (raw_id,))
+    elif entity == "samples":
+        for table in ("chips", "research_steps", "research_profiles", "research_plans", "wafer_maps"):
+            affected[table] = [r[0] for r in conn.execute(
+                f"SELECT id FROM {table} WHERE sample_id=? ORDER BY id", (key,))]
+        for table, parent, fk in (("chip_runs", "chips", "chip_id"), ("chip_revisions", "chips", "chip_id"),
+                                  ("map_sites", "wafer_maps", "map_id")):
+            affected[table] = [r[0] for r in conn.execute(
+                f"SELECT id FROM {table} WHERE {fk} IN (SELECT id FROM {parent} WHERE sample_id=?) ORDER BY id",
+                (key,))]
+        obs = conn.execute("SELECT * FROM observations WHERE sample_id=? OR source_sample_id=?", (key, key))
+    elif entity == "test_data":
+        obs = conn.execute("SELECT * FROM observations WHERE test_data_id=?", (key,))
+    elif entity == "characterization_files":
+        obs = conn.execute("SELECT * FROM observations WHERE characterization_file_id=?", (key,))
+    else:
+        obs = []
+    links = list(obs)
+    samples = {n for r in links for n in (r["sample_id"], r["source_sample_id"])}
+    obs_ids = {r["id"] for r in links}
+    affected["observations"] = sorted(obs_ids)
+    if entity in ("samples", "performance_datasets"):
+        column = "d.sample_id" if entity == "samples" else "d.id"
+        results = conn.execute(f"""SELECT t.id,t.run_id,d.sample_id FROM chip_results t
+              JOIN performance_dataset_files f ON f.id=t.performance_file_id
+              JOIN performance_datasets d ON d.id=f.dataset_id WHERE {column}=? ORDER BY t.id""", (key,)).fetchall()
+        affected["chip_results"] = [r["id"] for r in results]
+        samples.update(r["sample_id"] for r in results)
+        if entity == "performance_datasets":
+            affected["chip_runs"] = [r[0] for r in conn.execute("""
+                SELECT t.run_id FROM chip_results t JOIN performance_dataset_files f ON f.id=t.performance_file_id
+                GROUP BY t.run_id HAVING MIN(f.dataset_id)=? AND MAX(f.dataset_id)=? ORDER BY t.run_id""", (key, key))]
+    result_ids = set(affected.get("chip_results", []))
+
+    def depends(item):
+        if entity == "test_data" and item["key"] == f"manual:{key}":
+            return True
+        if raw_id and item.get("raw_data_id") == raw_id:
+            return True
+        if item.get("link_uid") and item["id"] in obs_ids:
+            return True
+        return (any(e["id"] in obs_ids for e in item.get("evidence", []))
+                or any(c["id"] in result_ids for c in item.get("candidates", [])))
+
+    report_ids = []
+    for r in conn.execute("SELECT id,result_json FROM research_reports ORDER BY id"):
+        snapshot = json.loads(r["result_json"])
+        participants = {s["id"] for s in snapshot["samples"]}
+        if (entity == "samples" and key in participants) or any(depends(i) for i in snapshot["rows"]):
+            report_ids.append(r["id"])
+            samples.update(participants)
+    affected["research_reports"] = report_ids
+    counts = {k: len(v) for k, v in affected.items() if v}
+    if counts:
+        sid = key if entity == "samples" else row["sample_id"] if entity != "raw_data_files" else None
+        if sid:
+            samples.add(sid)
+    # Freeze the original cascade as well as research dependencies. Counting alone
+    # cannot distinguish two different records replacing each other.
+    original = {}
+    if entity == "samples":
+        for table in ("test_data", "raw_data", "process_records", "performance_datasets",
+                      "characterization_files", "characterization_collections", "processing_jobs",
+                      "parsed_data", "mes_sample_routes", "mes_sample_steps", "mes_step_events"):
+            original[table] = [r[0] for r in conn.execute(
+                f"SELECT id FROM {table} WHERE sample_id=? ORDER BY id", (key,))]
+        original["raw_files"] = [r[0] for r in conn.execute("""SELECT id FROM raw_data_files
+            WHERE raw_data_id IN (SELECT id FROM raw_data WHERE sample_id=?) ORDER BY id""", (key,))]
+        original["performance_files"] = [r[0] for r in conn.execute("""SELECT id FROM performance_dataset_files
+            WHERE dataset_id IN (SELECT id FROM performance_datasets WHERE sample_id=?) ORDER BY id""", (key,))]
+    if raw_id:
+        for table in ("processing_jobs", "raw_data_files", "parsed_data"):
+            original[table] = [r[0] for r in conn.execute(
+                f"SELECT id FROM {table} WHERE raw_data_id=? ORDER BY id", (raw_id,))]
+    if entity == "performance_datasets":
+        original["files"] = [r[0] for r in conn.execute(
+            "SELECT id FROM performance_dataset_files WHERE dataset_id=? ORDER BY id", (key,))]
+    payload = json.dumps([entity, key, dict(row), affected, original], sort_keys=True)
+    return {"affected_counts": counts, "sample_ids": sorted(samples), "report_ids": report_ids,
+            "impact_digest": hashlib.sha256(payload.encode()).hexdigest() if counts or original else ""}
+
+
+def clear_research_dependencies(conn, entity, key, expected):
+    """Run inside the owner's locked transaction after backup, before parent cascade."""
+    from app.db import record_deletion
+    impact = _research_impact(conn, entity, key)
+    if impact["impact_digest"] != (expected or ""):
+        raise ConflictError("关联证据或报告范围未确认或已变化，请重新预览")
+    for rid in impact["report_ids"]:
+        report = conn.execute("SELECT * FROM research_reports WHERE id=?", (rid,)).fetchone()
+        record_deletion(conn, "research_reports", report)
+        conn.execute("DELETE FROM research_reports WHERE id=?", (rid,))
+    if entity == "performance_datasets" and impact["affected_counts"].get("chip_runs"):
+        runs = conn.execute("""
+            SELECT t.run_id FROM chip_results t JOIN performance_dataset_files f ON f.id=t.performance_file_id
+            GROUP BY t.run_id HAVING MIN(f.dataset_id)=? AND MAX(f.dataset_id)=?""", (key, key)).fetchall()
+        for run in runs:
+            row = conn.execute("SELECT * FROM chip_runs WHERE id=?", (run[0],)).fetchone()
+            record_deletion(conn, "chip_runs", row)
+            conn.execute("DELETE FROM chip_runs WHERE id=?", (run[0],))

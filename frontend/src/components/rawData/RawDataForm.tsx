@@ -10,6 +10,7 @@ import {
 } from "../../utils/textNormalize";
 
 type RawDataFormProps = {
+  initialSampleId?: string;
   samples: Sample[];
   saving?: boolean;
   onSubmit: (payload: RawDataPayload) => Promise<void> | void;
@@ -26,27 +27,21 @@ type RawDataFormState = {
   notes: string;
 };
 
-function localDateTimeValue() {
-  const date = new Date();
-  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-  return date.toISOString().slice(0, 16);
-}
-
-function buildInitialState(): RawDataFormState {
+function buildInitialState(initialSampleId = ""): RawDataFormState {
   return {
-    sample_id: "",
+    sample_id: initialSampleId,
     raw_data_name: "",
-    data_type: "generic_file",
+    data_type: "",
     source_type: "",
     instrument: "",
     operator: "",
-    measured_at: localDateTimeValue(),
+    measured_at: "",
     notes: "",
   };
 }
 
-export function RawDataForm({ samples, saving = false, onSubmit }: RawDataFormProps) {
-  const [formState, setFormState] = useState<RawDataFormState>(buildInitialState);
+export function RawDataForm({ samples, initialSampleId, saving = false, onSubmit }: RawDataFormProps) {
+  const [formState, setFormState] = useState<RawDataFormState>(() => buildInitialState(initialSampleId));
   const [formError, setFormError] = useState("");
 
   function handleChange(
@@ -67,8 +62,8 @@ export function RawDataForm({ samples, saving = false, onSubmit }: RawDataFormPr
     const rawDataName = normalizeWhitespace(formState.raw_data_name);
     const dataType = trimText(formState.data_type);
 
-    if (!sampleId || !rawDataName || !dataType) {
-      setFormError("请选择样品，并填写 Raw Data 名称和数据类型。");
+    if (!sampleId || !dataType) {
+      setFormError("请选择样品和数据类型。");
       return;
     }
 
@@ -79,16 +74,16 @@ export function RawDataForm({ samples, saving = false, onSubmit }: RawDataFormPr
       source_type: normalizeWhitespace(formState.source_type),
       instrument: normalizeWhitespace(formState.instrument),
       operator: normalizeWhitespace(formState.operator),
-      measured_at: trimText(formState.measured_at),
+      measured_at: formState.measured_at ? new Date(formState.measured_at).toISOString() : "",
       notes: normalizeNoteText(formState.notes),
     });
 
-    setFormState(buildInitialState());
+    setFormState(buildInitialState(initialSampleId));
   }
 
   function handleReset() {
     setFormError("");
-    setFormState(buildInitialState());
+    setFormState(buildInitialState(initialSampleId));
   }
 
   return (
@@ -115,11 +110,10 @@ export function RawDataForm({ samples, saving = false, onSubmit }: RawDataFormPr
           </select>
         </label>
         <label>
-          Raw Data 名称 <span className="required-mark">*</span>
+          档案名称（选填）
           <input
             name="raw_data_name"
-            required
-            placeholder="请输入 Raw Data 名称"
+            placeholder="留空使用自动编号"
             value={formState.raw_data_name}
             onChange={handleChange}
           />
@@ -132,6 +126,7 @@ export function RawDataForm({ samples, saving = false, onSubmit }: RawDataFormPr
             value={formState.data_type}
             onChange={handleChange}
           >
+            <option value="">请选择类型</option>
             {RAW_DATA_TYPE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}

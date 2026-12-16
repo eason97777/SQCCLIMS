@@ -138,7 +138,7 @@ export function RawDataTable({
       </div>
 
       <div className="table-pagination raw-data-list-pagination">
-        <span>共 {rawData.length} 条</span>
+        <span>{rawData.length >= 500 ? "已显示最近 500 条，可能还有更多" : `共 ${rawData.length} 条`}</span>
         {rawData.length > PAGE_SIZE ? (
           <div className="row-actions">
             <button

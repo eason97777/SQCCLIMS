@@ -19,6 +19,7 @@ type DirectoryInputProps = React.InputHTMLAttributes<HTMLInputElement> & {
 };
 
 type DatasetImportPanelProps = {
+  initialSampleId?: string;
   samples: Sample[];
   uploading?: boolean;
   onImport: (fields: PerformanceDatasetFields, files: DirectoryFile[]) => Promise<void> | void;
@@ -36,18 +37,14 @@ type FormState = {
   notes: string;
 };
 
-function todayDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function buildInitialState(): FormState {
+function buildInitialState(initialSampleId = ""): FormState {
   return {
-    sample_id: "",
+    sample_id: initialSampleId,
     aliquot_code: "",
     dataset_name: "",
     test_type: "",
     data_format: "",
-    collected_at: todayDate(),
+    collected_at: "",
     operator: "",
     status: "待处理",
     notes: "",
@@ -56,10 +53,11 @@ function buildInitialState(): FormState {
 
 export function DatasetImportPanel({
   samples,
+  initialSampleId,
   uploading = false,
   onImport,
 }: DatasetImportPanelProps) {
-  const [formState, setFormState] = useState<FormState>(buildInitialState);
+  const [formState, setFormState] = useState<FormState>(() => buildInitialState(initialSampleId));
   const [selectedFiles, setSelectedFiles] = useState<DirectoryFile[]>([]);
   const directoryInputProps: DirectoryInputProps = {
     id: "performance-folder-input",
@@ -110,7 +108,7 @@ export function DatasetImportPanel({
       selectedFiles,
     );
 
-    setFormState(buildInitialState());
+    setFormState(buildInitialState(initialSampleId));
     setSelectedFiles([]);
     const input = document.getElementById("performance-folder-input") as
       | HTMLInputElement
@@ -153,8 +151,7 @@ export function DatasetImportPanel({
         数据集名称
         <input
           name="dataset_name"
-          required
-          placeholder="例如 循环伏安-第一批"
+          placeholder="留空沿用目录名"
           value={formState.dataset_name}
           onChange={handleChange}
         />
@@ -163,6 +160,7 @@ export function DatasetImportPanel({
         测试类型
         <input
           name="test_type"
+          required
           placeholder="IV / CV / EIS / 寿命"
           value={formState.test_type}
           onChange={handleChange}

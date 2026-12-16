@@ -236,10 +236,32 @@ export const apiClient = {
     });
   },
 
-  delete<T>(path: string) {
-    return request<T>(path, {
-      method: "DELETE",
-    });
+  async delete<T>(path: string, previewDigest?: string) {
+    const headers = new Headers();
+    if (/^\/api\/(samples|raw-data|raw-data-files|test-data|characterization-files|performance-datasets)\/\d+$/.test(path)) {
+      const impact = await request<{
+        impact_digest?: string; affected_counts: Record<string, number>;
+        report_ids: number[]; sample_ids: number[];
+      }>(path + "/delete-preview");
+      if (previewDigest !== undefined && previewDigest !== impact.impact_digest) {
+        throw new Error("删除范围已变化，请取消并重新预览。");
+      }
+      if (impact.impact_digest) headers.set("X-Impact-Digest", impact.impact_digest);
+      if (Object.keys(impact.affected_counts).length) {
+        const labels: Record<string, string> = {
+          chips: "Chip", chip_runs: "测试轮次", chip_results: "测试结果", chip_revisions: "实物修订",
+          research_profiles: "实物档案", research_steps: "工步", research_plans: "计划",
+          observations: "证据及修订", research_reports: "研究报告", wafer_maps: "地图", map_sites: "测点",
+        };
+        const detail = Object.entries(impact.affected_counts)
+          .map(([k, n]) => `${labels[k] ?? k} ${n} 项`).join("、");
+        const reports = impact.report_ids.length ? `\n将删除报告 #${impact.report_ids.join("、#")}` : "";
+        if (!window.confirm(`还将删除${detail}。\n涉及样品 #${impact.sample_ids.join("、#")}${reports}\n确认继续？`)) {
+          throw new Error("已取消，未删除任何记录。");
+        }
+      }
+    }
+    return request<T>(path, { method: "DELETE", headers });
   },
 
   postFormData<TResponse>(path: string, formData: FormData) {

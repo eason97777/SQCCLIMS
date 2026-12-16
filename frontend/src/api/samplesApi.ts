@@ -19,8 +19,8 @@ export function updateSample(sampleId: string | number, payload: SamplePayload) 
   return apiClient.putJson<Sample, SamplePayload>(`/api/samples/${sampleId}`, payload);
 }
 
-export function deleteSample(sampleId: string | number) {
-  return apiClient.delete<DeleteResponse>(`/api/samples/${sampleId}`);
+export function deleteSample(sampleId: string | number, digest: string) {
+  return apiClient.delete<DeleteResponse>(`/api/samples/${sampleId}`, digest);
 }
 
 export function getSampleDeletePreview(sampleId: string | number) {

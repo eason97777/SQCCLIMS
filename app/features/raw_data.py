@@ -9,7 +9,7 @@ import app.config as config
 from app.archive import archive_file
 from app.errors import ConflictError
 from app.db import db_session, record_deletion
-from app.deletion import collect_job_output_paths, remove_files, require_delete_checkpoint
+from app.deletion import clear_research_dependencies, collect_job_output_paths, remove_files, require_delete_checkpoint
 from app.features.characterization import preview_type_for_file
 from app.features.samples import build_sample_display_code, generate_sample_uid, get_sample_row
 from app.storage import ensure_upload_root, file_sha256, raw_data_upload_file_path, resolve_data_path, storage_path_for
@@ -138,7 +138,7 @@ def create_raw_data(payload):
     except (TypeError, ValueError):
         raise ValueError("sample_id must be numeric")
 
-    raw_data_name = require_text(payload, "raw_data_name")
+    raw_data_name = optional_text(payload, "raw_data_name")
     data_type = normalize_raw_data_type(payload.get("data_type"))
     measured_at = optional_text(payload, "measured_at")
     timestamp = now_iso()
@@ -165,7 +165,7 @@ def create_raw_data(payload):
             "sample_uid": sample_uid,
             "sample_display_code": sample_display_code,
             "raw_data_code": raw_data_code,
-            "raw_data_name": raw_data_name,
+            "raw_data_name": raw_data_name or raw_data_code,
             "data_type": data_type,
             "data_category": raw_data_category_for(data_type),
             "source_type": optional_text(payload, "source_type"),
@@ -292,7 +292,7 @@ def upload_raw_data_files(raw_data_id, files):
         )
         return raw_data_row_with_files(conn, raw_data_id)
 
-def delete_raw_data(raw_data_id):
+def delete_raw_data(raw_data_id, impact_digest=None):
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         raw_data = conn.execute("SELECT storage_path FROM raw_data WHERE id = ?", (raw_data_id,)).fetchone()
@@ -312,6 +312,7 @@ def delete_raw_data(raw_data_id):
         raw_data_full = conn.execute("SELECT * FROM raw_data WHERE id = ?", (raw_data_id,)).fetchone()
         targets = [resolve_data_path(r["file_path"]) for r in file_rows]
         require_delete_checkpoint(targets)
+        clear_research_dependencies(conn, "raw_data", raw_data_id, impact_digest)
         record_deletion(conn, "raw_data", raw_data_full)
         conn.execute("DELETE FROM processing_jobs WHERE raw_data_id = ?", (raw_data_id,))
         conn.execute("DELETE FROM parsed_records WHERE raw_data_id = ?", (raw_data_id,))
@@ -322,7 +323,7 @@ def delete_raw_data(raw_data_id):
     remove_files(targets + job_output_paths)
     return {"deleted": raw_data_id}
 
-def delete_raw_data_file(file_id):
+def delete_raw_data_file(file_id, impact_digest=None):
     timestamp = now_iso()
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -341,6 +342,7 @@ def delete_raw_data_file(file_id):
 
         target = raw_data_upload_file_path(file_record)
         require_delete_checkpoint([target])
+        clear_research_dependencies(conn, "raw_data_files", file_id, impact_digest)
 
         parsed_rows = conn.execute(
             "SELECT id FROM parsed_data WHERE raw_data_id = ?",

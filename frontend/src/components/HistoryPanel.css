@@ -1,0 +1,78 @@
+.rh-history {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.rh-history fieldset {
+  display: grid;
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  gap: 14px;
+}
+
+.rh-history .panel {
+  min-width: 0;
+  padding: 16px;
+}
+
+.rh-history summary {
+  cursor: pointer;
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+.rh-history h3 {
+  margin: 0;
+}
+
+.rh-history h4, .rh-history details {
+  margin: 12px 0 6px;
+}
+
+.rh-history p, .rh-history label {
+  color: var(--muted);
+  margin: 6px 0;
+}
+
+.rh-history label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.rh-history .rh-grid {
+  display: grid;
+  gap: 0 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+}
+
+.rh-history input, .rh-history select {
+  color: var(--ink);
+  min-width: 0;
+}
+
+.rh-history .rh-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+
+.rh-history .rh-line input, .rh-history .rh-line span {
+  flex: 1 1 120px;
+}
+
+.rh-history .rh-line select {
+  width: auto;
+}
+
+.rh-history [role="alert"] {
+  color: var(--danger);
+}

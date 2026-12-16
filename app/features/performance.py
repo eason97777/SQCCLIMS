@@ -4,7 +4,7 @@ import app.config as config
 from app.archive import archive_file
 from app.db import db_session, record_deletion
 from app.features.samples import get_sample_row
-from app.deletion import remove_files, require_delete_checkpoint
+from app.deletion import clear_research_dependencies, remove_files, require_delete_checkpoint
 from app.storage import resolve_data_path, save_uploaded_file, storage_path_for
 from app.validation import now_iso, optional_text, require_text, row_dict, rows_dict, safe_path_part
 
@@ -66,9 +66,11 @@ def create_performance_dataset(fields, files):
     except (TypeError, ValueError):
         raise ValueError("sample_id must be numeric")
 
-    dataset_name = require_text(fields, "dataset_name")
+    test_type = require_text(fields, "test_type")
     timestamp = now_iso()
     dataset_token = uuid.uuid4().hex
+    dataset_name = (optional_text(fields, "dataset_name") or optional_text(fields, "source_folder_name")
+                    or f"PERF-{dataset_token[:12]}")
 
     with db_session() as conn:
         sample = get_sample_row(conn, sample_id)
@@ -78,7 +80,7 @@ def create_performance_dataset(fields, files):
             "sample_id": sample_id,
             "aliquot_code": optional_text(fields, "aliquot_code"),
             "dataset_name": dataset_name,
-            "test_type": optional_text(fields, "test_type"),
+            "test_type": test_type,
             "data_format": optional_text(fields, "data_format"),
             "source_folder_name": optional_text(fields, "source_folder_name"),
             "storage_dir": storage_path_for(target_dir),
@@ -163,7 +165,7 @@ def create_performance_dataset(fields, files):
             ).fetchone()
         )
 
-def delete_performance_dataset(dataset_id):
+def delete_performance_dataset(dataset_id, impact_digest=None):
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM performance_datasets WHERE id = ?", (dataset_id,)).fetchone()
@@ -173,6 +175,7 @@ def delete_performance_dataset(dataset_id):
             "SELECT storage_path FROM performance_dataset_files WHERE dataset_id = ?", (dataset_id,)
         )]
         require_delete_checkpoint(paths)
+        clear_research_dependencies(conn, "performance_datasets", dataset_id, impact_digest)
         record_deletion(conn, "performance_datasets", row)
         conn.execute("DELETE FROM performance_datasets WHERE id = ?", (dataset_id,))
     remove_files(paths)
