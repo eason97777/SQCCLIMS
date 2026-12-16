@@ -116,7 +116,7 @@ Every child table references its parent with `ON DELETE CASCADE`, and
 `PRAGMA foreign_keys = ON` is set on every connection (`app/db.py`). Deleting a
 parent row deletes all descendant rows automatically, in one transaction.
 
-There are **no exceptions**. In particular, `parsed_records` — which historically
+For owned rows, `parsed_records` — which historically
 had **no** `ON DELETE` rule and could *block* a parent delete with a foreign-key
 violation — is brought into line via a migration so it cascades from
 `parsed_data` like every other child. The deliberate `ON DELETE SET NULL`
@@ -161,11 +161,9 @@ the Strong-tier dialog.
 
 ## Principle 4 — Backup precedes destruction
 
-Before any destructive action the system guarantees a recoverable checkpoint:
+Strong deletes in 007 take a write reservation before reading the target. They verify original file bytes against the append-only manifest and independent archive copy, then require a checked SQLite snapshot before mutation. Failure returns a conflict and leaves live rows and files intact. Generated outputs are separate from original uploads. A missing legacy archive requires operator review and restoration from a known good copy, never a forced delete. The online backup uses a separate reader while the transaction has made no writes. Snapshots use distinct filenames and only become selectable after a successful quick check.
 
-- **Files:** every uploaded file is copied into an **append-only,
-  content-addressed archive at upload time** (see below) — so file bytes are
-  preserved *independently of, and prior to,* any later delete.
+- **Files:** upload attempts to archive each original. A successful upload alone does not prove that a restorable copy exists. Check logged archive errors. Verify restoration into a separate directory before any recovery operation.
 - **Database:** a DB snapshot is taken before strong-tier deletes (in addition to
   the rotating startup backups), and the directly-targeted row is snapshotted
   into `deletion_audit` at delete time.
@@ -173,7 +171,7 @@ Before any destructive action the system guarantees a recoverable checkpoint:
 ## The upload archive (append-only, content-addressed)
 
 - **What:** every file accepted by an upload endpoint (`upload_raw_data_files`,
-  `create_performance_dataset`, `create_characterization_files`) is copied into
+  `create_performance_dataset`, `create_characterization_files`) is submitted to
   an archive keyed by its **SHA-256** content hash. Identical content is stored
   once (automatic deduplication); the existing `raw_data_files.sha256` is reused.
 - **Where:** a configurable directory, `LIMS_ARCHIVE_DIR` (default
@@ -203,6 +201,7 @@ restores from the archive/backup, guided by `deletion_audit`.
 
 | Entity | Tier | Row cascade | Files removed from live store | Recovery source |
 |--------|------|-------------|-------------------------------|-----------------|
+| `mes_record_links` | via parent | cascades with its process record or sample step, counted in the sample preview | none | parent snapshot |
 | `samples` | Strong | all children cascade; `processing_jobs` rows deleted explicitly | yes — raw/char/perf files **and** `processing_jobs` visualization outputs | archive + DB backup |
 | `raw_data` | Strong | files, parsed_data, parsed_records; `processing_jobs` rows deleted explicitly | yes — raw files **and** `processing_jobs` visualization outputs | archive + DB backup |
 | `raw_data_files` (one file) | Strong | parsed_data, parsed_records, `processing_jobs` for the parent raw_data | yes — the file **and** visualization outputs; takes a per-delete DB backup | archive + DB backup |
@@ -210,7 +209,7 @@ restores from the archive/backup, guided by `deletion_audit`.
 | `characterization` file/collection | Strong | collection → files | yes | archive + DB backup |
 | `performance_datasets` | Strong | dataset files | yes | archive + DB backup |
 | `test_data` (one point) | Simple | none | none | DB backup / `deletion_audit` |
-| `mes_route_step` | Strong | sample steps + events | none | DB backup |
+| `mes_route_step` | Strong | clears template reference, retains actual steps and events | none | DB backup and audit |
 
 ## Backup & restore operations
 

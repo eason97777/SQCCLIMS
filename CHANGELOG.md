@@ -5,6 +5,17 @@ All notable changes to SQCCLIMS are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- Integrate the 004 artifact list and legacy performance redirects with the 008 architecture baseline.
+- Bind submitted process records to actual MES sample steps. Roll out the UI and API together. Existing route clients must send sample_step_id for records and expected_sample_step_id for skip. No inferred historical links. Add oxidation entry and read-only route lookup.
+
+- 007 aligns product requirements and task ownership, adds worktree and release checks and verifies the staged source package. A Windows version must be supplied at candidate build time.
+- Analysis uses the newest successful parse for each identified source file and reports batch IDs. Independent uploads are preserved. Strong deletes now fail if backup or archive verification fails.
+
+- 004 phases 0, 1 and 2a renamed analysis concepts, exposed manual and parsed data through measurements, and added the artifacts view.
+- 006 documents product priorities and data ownership, adds review checks, and rejects ambiguous test-data attribution. CSV import reports actual inserted rows and errors.
+
 ## [1.0.0] - 2026-06-25
 
 First consolidated release. The `restructure/layered-architecture` branch becomes

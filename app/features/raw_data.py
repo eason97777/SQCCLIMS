@@ -1,17 +1,15 @@
 import json
 import mimetypes
 import re
-import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 import app.config as config
 from app.archive import archive_file
-from app.backup import backup_database
 from app.errors import ConflictError
 from app.db import db_session, record_deletion
-from app.deletion import collect_job_output_paths, remove_files
+from app.deletion import collect_job_output_paths, remove_files, require_delete_checkpoint
 from app.features.characterization import preview_type_for_file
 from app.features.samples import build_sample_display_code, generate_sample_uid, get_sample_row
 from app.storage import ensure_upload_root, file_sha256, raw_data_upload_file_path, resolve_data_path, storage_path_for
@@ -115,14 +113,19 @@ def get_raw_data_list(query_params):
         args.extend([like, like, like, like, like, like, like])
 
     where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    # Spec 004 Phase 2b: the Artifact list reads the `artifacts` view, so both
+    # raw-data and performance rows appear, each tagged with `source`. The view
+    # has no bare `id` (raw_data.id and performance_datasets.id overlap), so we
+    # expose `source_row_id AS id` for the existing list renderer, and callers
+    # route detail/delete by `source` (raw-data-origin vs performance-origin).
     with db_session() as conn:
         return rows_dict(
             conn.execute(
                 f"""
-                SELECT rd.*
-                FROM raw_data rd
+                SELECT rd.*, rd.source_row_id AS id
+                FROM artifacts rd
                 {where_sql}
-                ORDER BY rd.created_at DESC, rd.id DESC
+                ORDER BY rd.created_at DESC, rd.source, rd.source_row_id DESC
                 LIMIT 500
                 """,
                 args,
@@ -290,9 +293,8 @@ def upload_raw_data_files(raw_data_id, files):
         return raw_data_row_with_files(conn, raw_data_id)
 
 def delete_raw_data(raw_data_id):
-    # Strong-tier delete: snapshot the DB before opening the delete transaction.
-    backup_database()
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         raw_data = conn.execute("SELECT storage_path FROM raw_data WHERE id = ?", (raw_data_id,)).fetchone()
         if raw_data is None:
             raise LookupError("raw data not found")
@@ -308,32 +310,22 @@ def delete_raw_data(raw_data_id):
         ).fetchall()
         job_output_paths = collect_job_output_paths(job_rows)
         raw_data_full = conn.execute("SELECT * FROM raw_data WHERE id = ?", (raw_data_id,)).fetchone()
+        targets = [resolve_data_path(r["file_path"]) for r in file_rows]
+        require_delete_checkpoint(targets)
         record_deletion(conn, "raw_data", raw_data_full)
         conn.execute("DELETE FROM processing_jobs WHERE raw_data_id = ?", (raw_data_id,))
         conn.execute("DELETE FROM parsed_records WHERE raw_data_id = ?", (raw_data_id,))
         conn.execute("DELETE FROM parsed_data WHERE raw_data_id = ?", (raw_data_id,))
         conn.execute("DELETE FROM raw_data WHERE id = ?", (raw_data_id,))
 
-    raw_root = (config.UPLOAD_DIR / "raw_data").resolve()
-    for row in file_rows:
-        target = resolve_data_path(row["file_path"])
-        if str(target).startswith(str(raw_root)) and target.is_file():
-            target.unlink(missing_ok=True)
-
-    storage_dir = resolve_data_path(raw_data["storage_path"]) if raw_data["storage_path"] else None
-    if storage_dir and str(storage_dir).startswith(str(raw_root)) and storage_dir.exists():
-        shutil.rmtree(storage_dir, ignore_errors=True)
-    # Remove visualization output files via the centralized helper (guarded by
-    # root confinement to the upload/output dirs).
-    remove_files(job_output_paths)
+    # Only remove registered files. Leave unrelated directory entries untouched.
+    remove_files(targets + job_output_paths)
     return {"deleted": raw_data_id}
 
 def delete_raw_data_file(file_id):
-    # Strong-tier delete (cascades parsed_data/parsed_records/processing_jobs +
-    # removes files): snapshot the DB before opening the delete transaction.
-    backup_database()
     timestamp = now_iso()
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         file_record = raw_data_file_row(conn, file_id)
         raw_data_id = file_record["raw_data_id"]
         file_count = conn.execute(
@@ -348,6 +340,7 @@ def delete_raw_data_file(file_id):
             )
 
         target = raw_data_upload_file_path(file_record)
+        require_delete_checkpoint([target])
 
         parsed_rows = conn.execute(
             "SELECT id FROM parsed_data WHERE raw_data_id = ?",
@@ -378,8 +371,7 @@ def delete_raw_data_file(file_id):
         )
         detail = raw_data_row_with_files(conn, raw_data_id)
 
-    if target.is_file():
-        target.unlink(missing_ok=True)
+    remove_files([target])
 
     from app.features.visualization import delete_output_files_for_jobs
 

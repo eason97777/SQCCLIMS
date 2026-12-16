@@ -1,0 +1,8 @@
+chip_uid,run_uid,channel,condition_key,tested_at,metric,value,unit,valid,invalid_reason
+C1,R1,Q0,K1,2026-01-03T08:00:00Z,score_demo,8,a.u.,1,
+C1,R2,Q0,K1,2026-01-04T08:00:00Z,score_demo,10,a.u.,1,
+C2,R1,Q0,K1,2026-01-03T08:00:00Z,score_demo,14,a.u.,1,
+C3,R1,Q0,K1,2026-01-03T08:00:00Z,score_demo,18,a.u.,1,
+C4,R1,Q0,K1,2026-01-03T08:00:00Z,score_demo,22,a.u.,1,
+C4,R2,Q0,K1,2026-01-04T08:00:00Z,score_demo,99,a.u.,0,instrument_error
+C5,R1,Q0,K1,2026-01-03T08:00:00Z,score_demo,30,a.u.,1,

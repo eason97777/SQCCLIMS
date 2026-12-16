@@ -1,5 +1,7 @@
 
 from app.db import db_session, record_deletion
+from app.deletion import require_delete_checkpoint
+from app.errors import ConflictError
 from app.validation import normalize_sample_text, now_iso, optional_text, row_dict, rows_dict
 
 
@@ -302,8 +304,10 @@ def create_mes_sample_route(payload):
     if sample_id <= 0:
         raise ValueError("sample_id is required")
 
-    timestamp = now_iso()
     with db_session() as conn:
+        # Serialize the existing-route check with creation and process submits.
+        conn.execute("BEGIN IMMEDIATE")
+        timestamp = now_iso()
         sample = conn.execute("SELECT * FROM samples WHERE id = ?", (sample_id,)).fetchone()
         if not sample:
             raise LookupError("sample not found")
@@ -411,20 +415,37 @@ def create_mes_sample_route(payload):
         )
         return mes_sample_route_payload(conn, sample_route_id)
 
+def get_latest_mes_route(conn, sample_id):
+    # A completed latest route must never fall back to an older open version.
+    return conn.execute(
+        """
+        SELECT * FROM mes_sample_routes
+        WHERE sample_id = ?
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        """,
+        (sample_id,),
+    ).fetchone()
+
+def get_current_mes_step(conn, sample_id):
+    route = get_latest_mes_route(conn, sample_id)
+    if not route or route["status"] != "in_progress":
+        return None
+    return conn.execute(
+        """
+        SELECT * FROM mes_sample_steps
+        WHERE id = ? AND sample_route_id = ? AND sample_id = ? AND status = 'active'
+        """,
+        (route["current_sample_step_id"], route["id"], sample_id),
+    ).fetchone()
+
 def get_mes_sample_route_by_sample(sample_id):
     with db_session() as conn:
-        row = conn.execute(
-            """
-            SELECT id FROM mes_sample_routes
-            WHERE sample_id = ?
-            ORDER BY created_at DESC, id DESC
-            LIMIT 1
-            """,
-            (sample_id,),
-        ).fetchone()
+        # Read the pointer and its steps from the same snapshot.
+        conn.execute("BEGIN")
+        row = get_latest_mes_route(conn, sample_id)
         if not row:
             raise LookupError("MES sample route not found")
-        sync_mes_route_from_submitted_process_records(conn, sample_id)
         return mes_sample_route_payload(conn, row["id"])
 
 def update_mes_route_step(step_id, payload):
@@ -465,6 +486,7 @@ def update_mes_route_step(step_id, payload):
 def delete_mes_route_step(step_id):
     timestamp = now_iso()
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         step = conn.execute(
             """
             SELECT rs.*, rl.route_template_id
@@ -478,6 +500,7 @@ def delete_mes_route_step(step_id):
             raise LookupError("MES route step not found")
 
         step_row = conn.execute("SELECT * FROM mes_route_steps WHERE id = ?", (step_id,)).fetchone()
+        require_delete_checkpoint()
         record_deletion(conn, "mes_route_steps", step_row)
         conn.execute("DELETE FROM mes_route_steps WHERE id = ?", (step_id,))
         siblings = conn.execute(
@@ -504,102 +527,57 @@ def delete_mes_route_step(step_id):
         )
         return mes_route_template_payload(conn, step["route_template_id"])
 
-def advance_mes_sample_route_step(conn, sample_route_id, action, operator="", note=""):
+def advance_mes_sample_route_step(conn, current_step, action, operator="", note=""):
+    """Advance one verified step in the caller's write transaction."""
+    sample_route_id = current_step["sample_route_id"]
+    sample_id = current_step["sample_id"]
+    current_step_id = current_step["id"]
     to_status = "skipped" if action == "skip" else "completed"
     event_type = "step_skipped" if action == "skip" else "step_completed"
     timestamp = now_iso()
 
-    route = conn.execute(
-        "SELECT * FROM mes_sample_routes WHERE id = ?",
-        (sample_route_id,),
-    ).fetchone()
-    if not route:
-        raise LookupError("MES sample route not found")
-    if route["status"] == "completed":
-        return mes_sample_route_payload(conn, sample_route_id)
-
-    current_step_id = route["current_sample_step_id"]
-    if not current_step_id:
-        raise ValueError("MES sample route has no active step")
-
-    current_step = conn.execute(
-        "SELECT * FROM mes_sample_steps WHERE id = ? AND sample_route_id = ?",
-        (current_step_id, sample_route_id),
-    ).fetchone()
-    if not current_step:
-        raise LookupError("MES active step not found")
-
-    conn.execute(
+    updated = conn.execute(
         """
         UPDATE mes_sample_steps
         SET status = ?, operator = ?, note = ?, completed_at = ?, updated_at = ?
-        WHERE id = ?
+        WHERE id = ? AND sample_route_id = ? AND status = 'active'
         """,
-        (to_status, operator or "", note or current_step["note"] or "", timestamp, timestamp, current_step_id),
+        (to_status, operator, note or current_step["note"], timestamp, timestamp, current_step_id, sample_route_id),
     )
+    if updated.rowcount != 1:
+        raise ConflictError("当前工步已变化，请刷新路线")
     conn.execute(
         """
         INSERT INTO mes_step_events (
             sample_route_id, sample_step_id, sample_id, event_type,
             from_status, to_status, operator, note, event_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)
         """,
-        (
-            sample_route_id,
-            current_step_id,
-            route["sample_id"],
-            event_type,
-            current_step["status"],
-            to_status,
-            operator or "",
-            note or "",
-            timestamp,
-        ),
+        (sample_route_id, current_step_id, sample_id, event_type, to_status, operator, note, timestamp),
     )
 
     next_step = conn.execute(
         """
-        SELECT *
-        FROM mes_sample_steps
-        WHERE sample_route_id = ?
-          AND status = 'pending'
-          AND (
-            layer_sequence_no > ?
-            OR (layer_sequence_no = ? AND step_sequence_no > ?)
-            OR (layer_sequence_no = ? AND step_sequence_no = ? AND id > ?)
-          )
-        ORDER BY layer_sequence_no ASC, step_sequence_no ASC, id ASC
+        SELECT id FROM mes_sample_steps
+        WHERE sample_route_id = ? AND sample_id = ?
+          AND (layer_sequence_no, step_sequence_no) > (?, ?)
+        ORDER BY layer_sequence_no, step_sequence_no
         LIMIT 1
         """,
-        (
-            sample_route_id,
-            current_step["layer_sequence_no"],
-            current_step["layer_sequence_no"],
-            current_step["step_sequence_no"],
-            current_step["layer_sequence_no"],
-            current_step["step_sequence_no"],
-            current_step_id,
-        ),
+        (sample_route_id, sample_id, current_step["layer_sequence_no"], current_step["step_sequence_no"]),
     ).fetchone()
-
     if next_step:
-        conn.execute(
+        activated = conn.execute(
             """
             UPDATE mes_sample_steps
             SET status = 'active', started_at = COALESCE(started_at, ?), updated_at = ?
-            WHERE id = ?
+            WHERE id = ? AND status = 'pending'
             """,
             (timestamp, timestamp, next_step["id"]),
         )
-        conn.execute(
-            """
-            UPDATE mes_sample_routes
-            SET current_sample_step_id = ?, status = 'in_progress', updated_at = ?
-            WHERE id = ?
-            """,
-            (next_step["id"], timestamp, sample_route_id),
-        )
+        if activated.rowcount != 1:
+            raise ConflictError("下一工步状态异常，请核查路线")
         conn.execute(
             """
             INSERT INTO mes_step_events (
@@ -608,111 +586,57 @@ def advance_mes_sample_route_step(conn, sample_route_id, action, operator="", no
             )
             VALUES (?, ?, ?, 'step_activated', 'pending', 'active', ?, '', ?)
             """,
-            (sample_route_id, next_step["id"], route["sample_id"], operator or "", timestamp),
-        )
-    else:
-        conn.execute(
-            """
-            UPDATE mes_sample_routes
-            SET current_sample_step_id = NULL, status = 'completed', updated_at = ?
-            WHERE id = ?
-            """,
-            (timestamp, sample_route_id),
+            (sample_route_id, next_step["id"], sample_id, operator, timestamp),
         )
 
-    return mes_sample_route_payload(conn, sample_route_id)
+    advanced = conn.execute(
+        """
+        UPDATE mes_sample_routes
+        SET current_sample_step_id = ?, status = ?, updated_at = ?
+        WHERE id = ? AND current_sample_step_id = ? AND status = 'in_progress'
+        """,
+        (
+            next_step["id"] if next_step else None,
+            "in_progress" if next_step else "completed",
+            timestamp,
+            sample_route_id,
+            current_step_id,
+        ),
+    )
+    if advanced.rowcount != 1:
+        raise ConflictError("当前路线已变化，请刷新路线")
 
 def advance_mes_sample_route(sample_route_id, payload):
     action = optional_text(payload, "action")
     if action != "skip":
         raise ValueError("样品建档页仅允许工程师跳过工步，完成状态由工艺记录提交触发")
 
+    expected = optional_text(payload, "expected_sample_step_id")
+    if not expected.isdecimal() or int(expected) <= 0:
+        raise ValueError("expected_sample_step_id must be a positive integer")
     operator = optional_text(payload, "operator")
     note = optional_text(payload, "note")
     with db_session() as conn:
-        return advance_mes_sample_route_step(conn, sample_route_id, "skip", operator=operator, note=note)
-
-def has_submitted_process_record_for_mes_step(conn, sample_id, step):
-    return conn.execute(
-        """
-        SELECT id
-        FROM process_records
-        WHERE sample_id = ?
-          AND stage = ?
-          AND status = 'submitted'
-        ORDER BY updated_at DESC, id DESC
-        LIMIT 1
-        """,
-        (sample_id, step["step_name"]),
-    ).fetchone()
-
-def sync_mes_route_from_submitted_process_records(conn, sample_id, operator=""):
-    route = conn.execute(
-        """
-        SELECT * FROM mes_sample_routes
-        WHERE sample_id = ? AND status != 'completed'
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-        """,
-        (sample_id,),
-    ).fetchone()
-    if not route:
-        return None
-
-    advanced_route = None
-    while route and route["current_sample_step_id"]:
-        current_step = conn.execute(
-            """
-            SELECT * FROM mes_sample_steps
-            WHERE id = ? AND sample_route_id = ? AND status = 'active'
-            """,
-            (route["current_sample_step_id"], route["id"]),
-        ).fetchone()
-        if not current_step or not has_submitted_process_record_for_mes_step(conn, sample_id, current_step):
-            break
-
-        advanced_route = advance_mes_sample_route_step(
-            conn,
-            route["id"],
-            "complete",
-            operator=operator,
-            note="已提交工艺记录，自动补偿完成",
-        )
+        conn.execute("BEGIN IMMEDIATE")
         route = conn.execute(
-            "SELECT * FROM mes_sample_routes WHERE id = ?",
-            (route["id"],),
+            "SELECT sample_id FROM mes_sample_routes WHERE id = ?",
+            (sample_route_id,),
         ).fetchone()
+        if not route:
+            raise LookupError("MES sample route not found")
+        step = get_current_mes_step(conn, route["sample_id"])
+        if not step or step["sample_route_id"] != sample_route_id or step["id"] != int(expected):
+            raise ConflictError("待跳过的工步已变化，请刷新路线")
+        advance_mes_sample_route_step(conn, step, "skip", operator=operator, note=note)
+        return mes_sample_route_payload(conn, sample_route_id)
 
-    return advanced_route
-
-def complete_mes_step_from_process_record(conn, sample_id, layer_name, stage, operator=""):
-    route = conn.execute(
-        """
-        SELECT * FROM mes_sample_routes
-        WHERE sample_id = ? AND status != 'completed'
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-        """,
-        (sample_id,),
-    ).fetchone()
-    if not route or not route["current_sample_step_id"]:
-        return None
-
-    current_step = conn.execute(
-        """
-        SELECT * FROM mes_sample_steps
-        WHERE id = ? AND sample_route_id = ?
-        """,
-        (route["current_sample_step_id"], route["id"]),
-    ).fetchone()
-    if not current_step:
-        return None
-    if current_step["step_name"] != stage:
-        return None
-
-    return advance_mes_sample_route_step(
+def complete_mes_step_from_process_record(conn, sample_id, sample_step_id, operator=""):
+    step = get_current_mes_step(conn, sample_id)
+    if not step or step["id"] != sample_step_id:
+        raise ConflictError("待提交的工步已变化，请刷新路线")
+    advance_mes_sample_route_step(
         conn,
-        route["id"],
+        step,
         "complete",
         operator=operator,
         note="工艺记录提交后自动完成",

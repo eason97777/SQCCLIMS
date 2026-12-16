@@ -75,6 +75,9 @@ export async function parseCsvFile(file: File): Promise<CsvParseResult> {
 
   const rawHeaders = nonEmptyRows.shift() || [];
   const headers = rawHeaders.map((header) => normalizeCsvHeader(header));
+  if (new Set(headers).size !== headers.length) {
+    throw new Error("CSV 含有重复列名，请核对表头后重新导入。");
+  }
   const errors: CsvParseError[] = [];
   const records: Array<Record<string, string>> = [];
 

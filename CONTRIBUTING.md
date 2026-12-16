@@ -12,7 +12,7 @@ The `docs/` set: ARCHITECTURE (design), BACKEND_MODULES (module reference), Code
 
 We use **GitHub Flow**: `main` is always deployable and **protected** — all work lands via reviewed Pull Requests, never a direct commit to `main`.
 
-New features also follow the Spec-Driven Development flow in [`specs/README.md`](specs/README.md) (constitution → spec → plan → tasks → implement): write the spec/plan/tasks before coding; the [constitution](.specify/memory/constitution.md) governs them all.
+All changes follow the Spec-Driven Development flow in [`specs/README.md`](specs/README.md) (constitution → spec → plan → tasks → implement): write the spec/plan/tasks before coding; the [constitution](.specify/memory/constitution.md) governs them all.
 
 The loop:
 
@@ -20,8 +20,24 @@ The loop:
 2. **Capture a baseline:** `python3 tests/smoke_test.py` before you start.
 3. **Make the change in the right layer** (thin HTTP handler; logic in features), in small **atomic commits** using Conventional Commits (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:` — scopes welcome, e.g. `fix(parsing):`).
 4. **Keep the smoke test green:** run it again after your change and add coverage for any endpoint you add or change.
-5. If you touched the frontend, lint and build it: `cd frontend && npm install && npm run lint && npm run build`.
-6. **Push your branch and open a Pull Request** against `main`. Don't commit runtime data, secrets, or build output (see Git conventions).
+5. If you touched the frontend, lint and build it: `cd frontend && npm ci && npm run lint:check && npm run build`.
+6. **Human maintainers** open and approve the Pull Request against `main`. Agents stage only their scope, present the diff and proposed message, and wait for explicit confirmation before committing. Do not open or merge a PR as an agent unless explicitly asked. Don't commit runtime data, secrets, or build output (see Git conventions).
+
+## Verification
+
+Use Python 3.11 with requirements.txt installed in an activated environment. The current HTTP layer imports cgi. Use Node 24 and the frontend lockfile. Run the smoke test before any edit, then run the complete set after changes.
+
+```sh
+python3 tests/smoke_test.py
+python3 scripts/work_status.py
+python3 scripts/verify.py --install
+```
+
+The worktree report reads local Git state against main, including uncommitted files. It does not merge anything. Resolve shared test, documentation or migration ownership before integration. Run the unified check without `--install` if the frontend dependencies already match the lockfile. It runs smoke, unittest discovery, frontend build, incremental lint, staged-source import and Git checks. The PR workflow separately runs `python3 scripts/verify.py --migration-base <base-commit-sha>` to reject modified historical migrations. Validate the appropriate business scenario in the merged tree. See [release evidence](packaging/installer/README_INSTALLER.md) before building a release candidate.
+
+`npm run lint` still reports all violations. The incremental check compares error fingerprints to the reviewed baseline from main 4fac631. It fails on new errors, including replacements in another file. Remove obsolete entries when fixing debt. Never add exceptions just to turn a failing check green. Run the relevant business scenario from the spec in addition to these checks.
+
+[Project status](PROJECT_STATUS.md) records ownership, dependencies and merge evidence. The new standalone tests check attribution, exact mixed-source statistics, migration numbering and existing rows during upgrades. The feature owner updates tasks, affected reference docs and the Unreleased log in the same PR. Confirm the actual merge revision at handoff. Keep each worktree scoped to its owner. Reviewers reconcile concurrent edits to migrations and shared tests before merge.
 
 ## When is a branch ready to push?
 

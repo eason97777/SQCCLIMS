@@ -8,12 +8,17 @@ Any feature or change MUST follow the **Spec-Driven Development (SDD)** flow. Do
 
 1. **Read the rules first:** [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — the 11 Articles. They are non-negotiable.
 2. **Follow the flow:** [`specs/README.md`](specs/README.md) — Spec → Plan → Tasks → Implement.
+3. **Read the product context:** [PRODUCT.md](PRODUCT.md), [FRS.md](FRS.md), [PROJECT_STATUS.md](PROJECT_STATUS.md), and [ROADMAP.md](ROADMAP.md). Support everyday lab-wide data management and analysis throughout fabrication, characterization and final chip testing. Chip-level comparisons and anomaly investigation are use cases within that broader goal. Check [pending lab decisions](docs/decisions/README.md) before turning an example into a production rule.
 
 Every `spec.md`, `plan.md`, and `tasks.md` MUST comply with the constitution, and every `plan.md` carries a Constitution Check table proving it.
 
+## Handoff and ownership
+
+Read the [active assignments](PROJECT_STATUS.md#active-work) and [management assessment](MANAGEMENT.md) before claiming work. Check `python3 scripts/work_status.py` in a checkout with local main. Coordinate shared paths and migration numbers before integration. A collision report is not permission to modify another branch. Keep a single owner per branch. Use the handoff fields in PROJECT_STATUS.md, record explicit exclusions, and separate product rules from examples. Experimental planning, deployment sizing and unapproved analysis algorithms are outside this scope.
+
 ## Start a new feature (recipe)
 
-1. **Find the next number:** list `specs/` and take the next zero-padded `NNN` (e.g. after `002-…` comes `003`).
+1. **Find the next number:** check `specs/`, [reserved work](PROJECT_STATUS.md) and other active worktrees before assigning the next zero-padded `NNN`. Migration numbers are independent. Coordinate overlapping files with their current owner.
 2. **Create the dir and clone the three templates:**
    ```sh
    mkdir specs/NNN-slug
@@ -22,8 +27,9 @@ Every `spec.md`, `plan.md`, and `tasks.md` MUST comply with the constitution, an
    cp .specify/templates/tasks-template.md specs/NNN-slug/tasks.md
    ```
 3. **Fill in order:** `spec.md` (WHAT/WHY) → `plan.md` (HOW; complete the Constitution Check table) → `tasks.md` → implement.
-4. **Put detail in the right place:** API contracts in `specs/NNN-slug/contracts/`, schema/migration detail in `specs/NNN-slug/data-model.md`.
-5. **Match the worked exemplar:** [`specs/001-samples/`](specs/001-samples/).
+4. **Trace scope to the product:** identify the relevant product requirements and acceptance scenarios in the feature spec. Keep example SOPs and pilot thresholds separate from product rules.
+5. **Put detail in the right place:** API contracts in `specs/NNN-slug/contracts/`, schema/migration detail in `specs/NNN-slug/data-model.md`.
+6. **Match the worked exemplar:** [`specs/001-samples/`](specs/001-samples/).
 
 ## Development workflow (git)
 
@@ -46,6 +52,8 @@ python3 tests/smoke_test.py
 ```
 
 This MUST pass **before and after** any change — it is the authoritative go/no-go (constitution Article IX). When you add or change an endpoint, extend the smoke test to cover it.
+
+For review run `python3 scripts/verify.py` after installing dependencies per [contribution checks](CONTRIBUTING.md#verification) and update the task and milestone evidence. Keep `AGENTS.md` and `CLAUDE.md` identical. A checked task alone does not mean merged or released.
 
 ## The "don't" list (distilled from the constitution)
 

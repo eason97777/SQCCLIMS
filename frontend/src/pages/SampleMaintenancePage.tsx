@@ -123,6 +123,7 @@ export function SampleMaintenancePage() {
     const candidates: DeletePreviewLine[] = [
       { label: "条测试数据", count: preview.test_data },
       { label: "条工艺记录", count: preview.process_records },
+      { label: "条工步关联", count: preview.mes_record_links },
       { label: "组 Raw Data", count: preview.raw_data },
       { label: "条解析数据", count: preview.parsed_data },
       { label: "条解析记录", count: preview.parsed_records },

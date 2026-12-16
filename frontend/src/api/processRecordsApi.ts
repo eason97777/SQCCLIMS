@@ -20,9 +20,8 @@ export function lookupProcessSample(
 }
 
 export function getProcessSampleSuggestions(query: string, stage?: ProcessStage) {
-  return apiClient.get<Sample[]>("/api/process-records/sample-lookup", {
+  return apiClient.get<Sample[]>("/api/process-records/sample-suggestions", {
     query,
-    mode: "suggestions",
     ...(stage ? { stage } : {}),
   });
 }
@@ -42,5 +41,8 @@ export function getProcessLayerSuggestions(sampleId: number, query: string) {
 }
 
 export function saveProcessRecord(payload: ProcessRecordPayload) {
+  if (payload.id && payload.sample_step_id) {
+    return apiClient.putJson<ProcessRecord, ProcessRecordPayload>("/api/process-records", payload);
+  }
   return apiClient.postJson<ProcessRecord, ProcessRecordPayload>("/api/process-records", payload);
 }

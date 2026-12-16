@@ -172,7 +172,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     if (chosenStep) {
       return {
         layerName: chosenStep.layer_name,
-        stepName: chosenStep.step_name,
+        stepName: `第 ${chosenStep.step_sequence_no} 步 · ${chosenStep.step_name}`,
         stepType: chosenStep.step_name,
         status: chosenStep.status,
         nextLayerName: nextLayer,
@@ -478,8 +478,11 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     }
   }
 
+  const canSkip = currentStep && sampleRoute?.sample_id === sample?.id &&
+    currentStep.status === "active" && currentStep.layer_name === selectedLayer?.layer_name;
+
   async function handleSkipRoute() {
-    if (!sampleRoute || !currentStep) {
+    if (!sampleRoute || !canSkip) {
       setMessage("当前没有可流转的 active 工步。");
       return;
     }
@@ -487,11 +490,24 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     setAdvancing(true);
     setMessage("");
     try {
-      const route = await advanceMesSampleRoute(sampleRoute.id, { action: "skip" });
+      const route = await advanceMesSampleRoute(sampleRoute.id, {
+        action: "skip",
+        expected_sample_step_id: currentStep.id,
+      });
       setSampleRoute(route);
       setMessage("当前工步已跳过，流程已推进。");
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : "流程推进失败");
+      if (err instanceof ApiError && err.status === 409) {
+        try {
+          setSampleRoute(await getSampleMesRoute(sampleRoute.sample_id));
+          setMessage("工步已变更，未执行跳过。请核对刷新后的流程。");
+        } catch {
+          setSampleRoute(null);
+          setMessage("工步已变更，未执行跳过。流程刷新失败，请重新加载。");
+        }
+      } else {
+        setMessage(err instanceof Error ? err.message : "流程推进失败");
+      }
     } finally {
       setAdvancing(false);
     }
@@ -520,7 +536,9 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
   }
 
   function handleSkipCurrentStep() {
-    if (!window.confirm("确定要跳过当前工步吗？这可能会影响后续物料追溯。")) {
+    if (!currentStep || !window.confirm(
+      `确定跳过 ${currentStep.layer_name} 第 ${currentStep.step_sequence_no} 步「${currentStep.step_name}」吗？这可能会影响后续物料追溯。`,
+    )) {
       return;
     }
     void handleSkipRoute();
@@ -662,7 +680,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                 <button
                   className="mes-skip-step-button"
                   type="button"
-                  disabled={!sampleRoute || !currentStep || advancing}
+                  disabled={!canSkip || advancing}
                   onClick={handleSkipCurrentStep}
                 >
                   跳过
@@ -676,7 +694,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
               {(sampleRoute?.steps ?? []).slice(0, 30).map((step) => (
                 <div key={step.id}>
                   <span>{String(step.layer_sequence_no).padStart(2, "0")}</span>
-                  <strong>{step.layer_name} / {step.step_name}</strong>
+                  <strong>{step.layer_name} / 第 {step.step_sequence_no} 步 · {step.step_name}</strong>
                   <em>{statusLabel(step.status)}</em>
                   <small>{step.operator || "-"} · {step.started_at ? step.started_at.replace("T", " ").slice(0, 19) : "未开始"}</small>
                 </div>

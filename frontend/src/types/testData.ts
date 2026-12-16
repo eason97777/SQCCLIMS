@@ -25,6 +25,7 @@ export type TestDataListParams = {
 export type TestDataPayload = {
   sample_id?: string | number;
   sample_code?: string;
+  sample_uid?: string;
   test_name: string;
   metric_name: string;
   numeric_value: string | number;
@@ -40,7 +41,7 @@ export type CsvImportRecord = Record<string, string>;
 export type BulkCreateResult = {
   inserted: number;
   errors: Array<{
-    index: number;
-    error: string;
+    row: number;
+    message: string;
   }>;
 };

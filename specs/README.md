@@ -10,6 +10,10 @@ Everything here is governed by the project
 spec, plan, and task list MUST comply with its Articles, and every `plan.md`
 carries a Constitution Check that proves it.
 
+## Product scope and feature scope
+
+[PRODUCT.md](../PRODUCT.md) defines the research goal. [FRS.md](../FRS.md) describes shared business behavior and end-to-end acceptance across the product. Use qualified references such as product FR-09.3 and scenario D alongside the feature’s own requirement IDs. Each feature spec records its scope, omissions and acceptance criteria. Its plan owns design decisions. A pilot fixture never silently sets lab policy.
+
 ## The SDD workflow
 
 ```
@@ -61,11 +65,11 @@ specs/
 Feature directories are named `NNN-slug`:
 
 - **`NNN`** — a zero-padded, sequential number (`001`, `002`, `003`, …), assigned
-  in creation order. It does not change once assigned.
+  in creation order. Check [active reservations](../PROJECT_STATUS.md) and worktrees so independent branches do not reuse numbers. It does not change once assigned.
 - **`slug`** — a short, hyphenated, lowercase name (`samples`,
   `raw-data-parsing`).
 
-To start a new feature: pick the next number, create `specs/NNN-slug/`, and copy
+To start a new feature, check the [product goal](../PRODUCT.md), [roadmap](../ROADMAP.md) and [decision log](../docs/decisions/README.md), reserve the next unused number, create `specs/NNN-slug/`, and copy
 the three templates from `.specify/templates/` into it as `spec.md`, `plan.md`,
 and `tasks.md`.
 
@@ -83,12 +87,7 @@ When in doubt about format or altitude, match these.
 
 ## Relationship to `docs/`
 
-There are two documentation layers, and they do not overlap:
-
-| Layer | Question it answers | Audience |
-|-------|---------------------|----------|
-| **`specs/`** (this dir) | *What/why/how* for a feature, **forward-looking** | whoever is building the next change |
-| [`docs/`](../docs/) | *How the system is built today*, **as-built reference** | anyone reading the current system |
+The product boundary is defined in [FRS](../FRS.md). Check [delivery status](../PROJECT_STATUS.md) and the current checkout before treating a design as shipped. The architecture and backend references describe implementations. The data dictionary separates current and proposed identities. ANALYSIS_MODEL is an illustrative example, not a release requirement. Specifications 001–003 document historical behavior, 004 is partially delivered, 005 M1 is integrated, later 005 phases remain proposals, and 006–009 track governance, architecture and integration. Use [the assessment](../MANAGEMENT.md) to check pending work.
 
 Specs **cross-link** to `docs/` rather than duplicating it. The key references:
 
