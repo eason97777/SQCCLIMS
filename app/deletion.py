@@ -3,8 +3,8 @@
 The DB cascade removes child *rows* but cannot touch files on disk, so file
 cleanup is centralized here (Principle 2): collect an entity's file paths (and
 its descendants') BEFORE the row delete, then remove them from the live store
-AFTER the row delete succeeds. The append-only archive (Principle 4) already
-holds immutable copies, so removing live files is safe.
+AFTER the row delete succeeds. The append-only archive (Principle 4) must
+be verified before removing live files.
 
 This module also provides read-only cascade-preview helpers (Principle 3) that
 report a delete's blast radius without deleting anything.
@@ -12,7 +12,17 @@ report a delete's blast radius without deleting anything.
 Paths are read from ``app.config`` at call time.
 """
 import app.config as config
+from app.archive import verify_archived_uploads
+from app.backup import backup_database
+from app.errors import ConflictError
 from app.storage import output_paths_from_job_output, resolve_data_path
+
+
+def require_delete_checkpoint(upload_paths=()):
+    """Caller holds BEGIN IMMEDIATE. The backup reads the committed DB via a separate connection."""
+    verify_archived_uploads(upload_paths)
+    if not backup_database():
+        raise ConflictError("未能生成可用的数据库备份，已取消删除。请检查备份目录和可用空间。")
 
 
 def _live_store_roots():
@@ -20,15 +30,11 @@ def _live_store_roots():
 
 
 def _is_under_live_store(target):
-    target_str = str(target)
-    for root in _live_store_roots():
-        if target_str == str(root) or target_str.startswith(str(root) + "/"):
-            return True
-    return False
+    return any(root in target.resolve().parents for root in _live_store_roots())
 
 
 def collect_sample_file_paths(conn, sample_id):
-    """Return resolved live-store file paths owned by the sample and its
+    """Return (uploads, generated outputs) as resolved paths for the sample and its
     descendants (raw data files, characterization files, performance dataset
     files, and parsed-data generated outputs)."""
     storage_values = []
@@ -61,6 +67,11 @@ def collect_sample_file_paths(conn, sample_id):
     ).fetchall():
         storage_values.append(row["storage"])
 
+    # Only uploaded originals require archived copies. Generated charts
+    # and reports have separate cleanup and must not be treated as uploads.
+    uploads = [resolve_data_path(v) for v in storage_values]
+    storage_values = []
+
     for row in conn.execute(
         """
         SELECT output_file_path AS storage
@@ -76,7 +87,7 @@ def collect_sample_file_paths(conn, sample_id):
         if not value:
             continue
         paths.append(resolve_data_path(value))
-    return paths
+    return uploads, paths
 
 
 def collect_job_output_paths(job_rows):
@@ -135,7 +146,8 @@ def sample_delete_preview(sample_id):
         if sample is None:
             raise LookupError("sample not found")
 
-        files_total = len(collect_sample_file_paths(conn, sample_id))
+        uploads, outputs = collect_sample_file_paths(conn, sample_id)
+        files_total = len(uploads) + len(outputs)
         return {
             "sample_display_code": sample["sample_display_code"],
             "test_data": _count(
@@ -143,6 +155,13 @@ def sample_delete_preview(sample_id):
             ),
             "process_records": _count(
                 conn, "SELECT COUNT(*) AS count FROM process_records WHERE sample_id = ?", (sample_id,)
+            ),
+            "mes_record_links": _count(
+                conn,
+                """SELECT COUNT(*) AS count FROM mes_record_links l
+                   JOIN process_records p ON p.id = l.process_record_id
+                   WHERE p.sample_id = ?""",
+                (sample_id,),
             ),
             "raw_data": _count(
                 conn, "SELECT COUNT(*) AS count FROM raw_data WHERE sample_id = ?", (sample_id,)

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   getParsedData,
   getProcessingJobs,
@@ -7,6 +8,10 @@ import {
 } from "../api/rawDataApi";
 import { getSamples } from "../api/samplesApi";
 import { RawDataDetailPanel } from "../components/rawData/RawDataDetailPanel";
+import { PerformanceArtifactDetail } from "../components/rawData/PerformanceArtifactDetail";
+import { DatasetImportPanel } from "../components/performance/DatasetImportPanel";
+import { uploadPerformanceDataset } from "../api/performanceApi";
+import type { PerformanceDatasetFields } from "../types/performance";
 import { RawDataFilter } from "../components/rawData/RawDataFilter";
 import { RawDataForm } from "../components/rawData/RawDataForm";
 import { RawDataTable } from "../components/rawData/RawDataTable";
@@ -26,11 +31,11 @@ import type {
   RawDataRecord,
   VisualizationPayload,
 } from "../types/rawData";
-import { RAW_DATA_TYPE_OPTIONS } from "../utils/constants";
+import { ARTIFACT_TYPE_OPTIONS } from "../utils/constants";
 import { formatDateTime } from "../utils/formatDate";
 import { formatFileSize } from "../utils/fileSize";
 
-type RawDataMainTab = "list" | "detail" | "create";
+type RawDataMainTab = "list" | "detail" | "create" | "perf-upload";
 
 function valueOrDash(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") {
@@ -41,7 +46,7 @@ function valueOrDash(value: string | number | null | undefined) {
 }
 
 function dataTypeLabel(value: string) {
-  return RAW_DATA_TYPE_OPTIONS.find((option) => option.value === value)?.label || value;
+  return ARTIFACT_TYPE_OPTIONS.find((option) => option.value === value)?.label || value;
 }
 
 function parserStatusLabel(status: string) {
@@ -244,11 +249,22 @@ export function RawDataPage() {
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
   const [filePreviewError, setFilePreviewError] = useState("");
   const [fileDeleting, setFileDeleting] = useState(false);
+  const [perfUploading, setPerfUploading] = useState(false);
+  const [searchParams] = useSearchParams();
 
   const pageError = useMemo(
     () => localError || error || samplesError,
     [error, localError, samplesError],
   );
+
+  // Spec 004 Phase 2b: legacy /performance-datasets redirects here with
+  // ?data_type=performance; apply it as a filter so the unified list opens scoped.
+  useEffect(() => {
+    const nextType = searchParams.get("data_type");
+    if (nextType) {
+      setFilters({ data_type: nextType });
+    }
+  }, [searchParams, setFilters]);
 
   useEffect(() => {
     let active = true;
@@ -304,7 +320,7 @@ export function RawDataPage() {
     let active = true;
 
     async function loadResults() {
-      if (!selectedRawData?.id) {
+      if (!selectedRawData?.id || selectedRawData.source === "performance") {
         setParsedData([]);
         setSelectedParsedData(null);
         setProcessingJobs([]);
@@ -334,7 +350,7 @@ export function RawDataPage() {
     return () => {
       active = false;
     };
-  }, [selectedRawData?.id]);
+  }, [selectedRawData?.id, selectedRawData?.source]);
 
   async function handleCreate(payload: RawDataPayload) {
     setLocalError("");
@@ -348,8 +364,38 @@ export function RawDataPage() {
     }
   }
 
+  async function handlePerfImport(fields: PerformanceDatasetFields, files: File[]) {
+    setLocalError("");
+    setPerfUploading(true);
+    try {
+      // Spec 004 Phase 2b: performance upload lands via the existing endpoint
+      // (writes performance_datasets); the artifacts view surfaces it in this
+      // same unified list. (Reframing the write to raw_data is a later step.)
+      await uploadPerformanceDataset(fields, files);
+      await refreshRawData();
+      setFilters({ data_type: "performance" });
+      setActiveMainTab("list");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "导入性能数据集失败");
+    } finally {
+      setPerfUploading(false);
+    }
+  }
+
   async function handleSelect(record: RawDataRecord) {
     setLocalError("");
+
+    if ((record.source ?? "raw_data") === "performance") {
+      // Performance-origin artifact: its detail + delete are self-contained in
+      // PerformanceArtifactDetail (perf endpoints, keyed by source_row_id); no
+      // raw-data fetch. Clear any raw-data results from a prior selection.
+      setSelectedRawData(record);
+      setParsedData([]);
+      setSelectedParsedData(null);
+      setProcessingJobs([]);
+      setActiveMainTab("detail");
+      return;
+    }
 
     try {
       const detail = await loadRawDataDetail(record.id);
@@ -520,6 +566,7 @@ export function RawDataPage() {
           ["list", "数据清单"],
           ["detail", "数据详情"],
           ["create", "新建数据"],
+          ["perf-upload", "性能上传"],
         ].map(([tab, label]) => (
           <button
             key={tab}
@@ -551,6 +598,7 @@ export function RawDataPage() {
                 key={`${filters.sample_id ?? ""}-${filters.data_type ?? ""}-${filters.parser_status ?? ""}-${filters.status ?? ""}-${filters.query ?? ""}`}
                 rawData={rawData}
                 selectedRawDataId={selectedRawData?.id ?? null}
+                selectedSource={selectedRawData?.source ?? null}
                 onSelect={(record) => void handleSelect(record)}
                 onDelete={(record) => requestDelete(record)}
               />
@@ -566,20 +614,32 @@ export function RawDataPage() {
 
       {activeMainTab === "detail" ? (
         <section className="panel raw-data-detail-panel raw-data-tab-panel">
-          <RawDataDetailPanel
-            rawData={selectedRawData}
-            parsedData={parsedData}
-            selectedParsedData={selectedParsedData}
-            processingJobs={processingJobs}
-            uploading={uploading}
-            parsing={parsing}
-            onUpload={(rawDataId, files) => void handleUpload(rawDataId, files)}
-            onDownloadFile={downloadRawDataFile}
-            onDeleteFile={(file, rawDataId) => requestFileDelete(file, rawDataId)}
-            onParse={(rawDataId) => void handleParse(rawDataId)}
-            onVisualize={(parsedDataId, payload) => void handleVisualize(parsedDataId, payload)}
-            onSelectParsedData={setSelectedParsedData}
-          />
+          {selectedRawData?.source === "performance" ? (
+            <PerformanceArtifactDetail
+              key={selectedRawData.source_row_id ?? selectedRawData.id}
+              record={selectedRawData}
+              onDeleted={() => {
+                setSelectedRawData(null);
+                setActiveMainTab("list");
+                void refreshRawData();
+              }}
+            />
+          ) : (
+            <RawDataDetailPanel
+              rawData={selectedRawData}
+              parsedData={parsedData}
+              selectedParsedData={selectedParsedData}
+              processingJobs={processingJobs}
+              uploading={uploading}
+              parsing={parsing}
+              onUpload={(rawDataId, files) => void handleUpload(rawDataId, files)}
+              onDownloadFile={downloadRawDataFile}
+              onDeleteFile={(file, rawDataId) => requestFileDelete(file, rawDataId)}
+              onParse={(rawDataId) => void handleParse(rawDataId)}
+              onVisualize={(parsedDataId, payload) => void handleVisualize(parsedDataId, payload)}
+              onSelectParsedData={setSelectedParsedData}
+            />
+          )}
         </section>
       ) : null}
 
@@ -594,6 +654,25 @@ export function RawDataPage() {
                 带 * 为必填字段，创建后将自动刷新 Raw Data 列表并跳转到数据详情页。
               </div>
             </>
+          )}
+        </section>
+      ) : null}
+
+      {activeMainTab === "perf-upload" ? (
+        <section className="panel form-panel raw-data-tab-panel">
+          <div className="panel-header">
+            <h3>性能数据集上传</h3>
+          </div>
+          {samplesLoading ? (
+            <div className="empty-row">加载样品选项中...</div>
+          ) : (
+            <div className="import-grid">
+              <DatasetImportPanel
+                samples={samples}
+                uploading={perfUploading}
+                onImport={(fields, files) => void handlePerfImport(fields, files)}
+              />
+            </div>
           )}
         </section>
       ) : null}
