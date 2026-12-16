@@ -67,8 +67,18 @@ def run_migrations():
             try:
                 sql = migration_file.read_text(encoding="utf-8")
                 conn.execute("BEGIN")
+                # A table rebuild copies live rows but SQLite forgets retired IDs.
+                # Preserve its sequence metadata in the same transaction.
+                high_water = None
+                if filename == "019_chip_sources.sql":
+                    high_water = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='chip_results'").fetchone()
                 for statement in iter_sql_statements(sql):
                     conn.execute(statement)
+                if high_water:
+                    changed = conn.execute("""UPDATE sqlite_sequence SET seq=MAX(seq,?)
+                                           WHERE name='chip_results'""", (high_water[0],))
+                    if not changed.rowcount:
+                        conn.execute("INSERT INTO sqlite_sequence(name,seq) VALUES ('chip_results',?)", (high_water[0],))
                 conn.execute(
                     """
                     INSERT INTO schema_migrations (version, filename, checksum, applied_at)

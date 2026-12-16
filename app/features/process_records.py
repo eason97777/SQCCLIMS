@@ -3,7 +3,8 @@ import json
 
 from app.db import db_session
 from app.errors import ConflictError
-from app.features.mes import complete_mes_step_from_process_record, get_current_mes_step, get_latest_mes_route
+from app.features.mes import (STANDARD_STAGES, check_flow_revision, check_parameters, flow_time,
+                              complete_mes_step_from_process_record, get_current_mes_step, get_latest_mes_route)
 from app.migrations import extract_process_layer_name, normalize_process_layer_name
 from app.validation import normalize_sample_text, now_iso, optional_text, row_dict, rows_dict
 
@@ -251,7 +252,7 @@ def save_process_record(payload, *, update=False):
         step_id = positive_id(step_id, "sample_step_id")
     stage = optional_text(payload, "stage") or "发料"
     status = optional_text(payload, "status") or "draft"
-    if stage not in {"发料", "光刻", "检测", "刻蚀", "镀膜", "湿法", "氧化", "MBE"}:
+    if not step_id and stage not in STANDARD_STAGES:
         raise ValueError("unsupported process stage")
     if status not in {"draft", "submitted"}:
         raise ValueError("unsupported process status")
@@ -287,6 +288,20 @@ def save_process_record(payload, *, update=False):
             step = get_current_mes_step(conn, sid)
             if not step or step["id"] != step_id or step["step_name"] != stage or step["layer_name"] != layer:
                 raise ConflictError("样品、图层或工步已变化，请重新查询")
+            if step["form_kind"] and not payload.get("flow_revision"):
+                raise ConflictError("请重新核对当前路线版本")
+            check_flow_revision(conn, sid, payload)
+            operator = payload.get("operator", "")
+            if not isinstance(operator, str):
+                raise ValueError("操作人应为文本")
+            operator = operator.strip()
+            if (step["form_kind"] or "flow_revision" in payload) and not operator:
+                raise ValueError("请填写实际操作人")
+            operator = operator or sample["owner"] or ""
+            performed_at = flow_time(payload.get("performed_at", ""))
+            if step["form_kind"] == "custom" or stage not in STANDARD_STAGES:
+                check_parameters(json.loads(step["parameters_json"]), details.get("parameters", {}),
+                                 draft=status == "draft")
             if any(optional_text(details, key) not in ("", layer) for key in ("layer", "processLayer")):
                 raise ConflictError("表单图层与当前工步不一致")
             if record_id and not update:
@@ -335,12 +350,18 @@ def save_process_record(payload, *, update=False):
             if step_id:
                 conn.execute(
                     """INSERT INTO mes_record_links(process_record_id,sample_step_id,linked_at,operator)
-                       VALUES (?,?,?,?)""", (record_id, step_id, timestamp, sample["owner"])
+                       VALUES (?,?,?,?)""", (record_id, step_id, timestamp, operator)
                 )
+        if step_id:
+            conn.execute("UPDATE mes_sample_steps SET operator=?,performed_at=?,updated_at=? WHERE id=?",
+                         (operator, performed_at, timestamp, step_id))
+            if existing:
+                conn.execute("UPDATE mes_record_links SET operator=? WHERE process_record_id=?",
+                             (operator, record_id))
         if step_id and status == "submitted":
             conn.execute(
                 """UPDATE mes_record_links SET completion=1,submission_sha256=?
                    WHERE process_record_id=? AND sample_step_id=?""", (fingerprint, record_id, step_id)
             )
-            complete_mes_step_from_process_record(conn, sid, step_id, operator=sample["owner"] or "")
+            complete_mes_step_from_process_record(conn, sid, step_id, operator=operator)
         return process_record_payload(record_by_id(conn, record_id))

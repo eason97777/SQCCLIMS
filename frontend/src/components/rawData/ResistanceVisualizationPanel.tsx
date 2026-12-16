@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { getResistanceSummary } from "../../api/rawDataApi";
+import { useMemo, useState } from "react";
+import { useResistanceSummary } from "./useResistanceSummary";
 import type {
   ParsedDataRecord,
   ResistanceStats,
-  ResistanceSummaryResponse,
   VisualizationPayload,
 } from "../../types/rawData";
+import { RESISTANCE_FULL_DIE_LAYOUT } from "./resistanceLayout";
 import {
-  RESISTANCE_FULL_DIE_LAYOUT,
   ResistanceSingleDieHeatmap,
   ResistanceWaferHeatmap,
   type ResistanceHeatmapCell,
@@ -129,62 +128,20 @@ export function ResistanceVisualizationPanel({ selectedParsedData, onVisualize }
   const [enableOutlierFilter, setEnableOutlierFilter] = useState(true);
   const [lowerLimit, setLowerLimit] = useState("0");
   const [upperLimit, setUpperLimit] = useState("100");
-  const [summary, setSummary] = useState<ResistanceSummaryResponse | null>(null);
-  const [summaryLoading, setSummaryLoading] = useState(false);
-  const [summaryError, setSummaryError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
   const [savingAnalysis, setSavingAnalysis] = useState(false);
 
   const lowerLimitNumber = enableOutlierFilter ? optionalLimit(lowerLimit) : null;
   const upperLimitNumber = enableOutlierFilter ? optionalLimit(upperLimit) : null;
-  const hasLimitError = lowerLimitNumber !== null && upperLimitNumber !== null && lowerLimitNumber > upperLimitNumber;
-  const summaryArea = area === "all" ? null : area;
+  const {summary, summaryError, summaryLoading, hasLimitError} = useResistanceSummary(
+    selectedParsedData.id, lowerLimitNumber, upperLimitNumber, area === "all" ? null : area,
+  );
 
-  useEffect(() => {
-    if (hasLimitError) {
-      setSummaryLoading(false);
-      setSummaryError("异常值下限不能大于上限");
-      return;
-    }
-
-    let cancelled = false;
-    setSummaryLoading(true);
-    setSummaryError("");
-    getResistanceSummary(selectedParsedData.id, {
-      cleaning_config: {
-        lower: lowerLimitNumber,
-        upper: upperLimitNumber,
-      },
-      metric: "cleaned_value",
-      area: summaryArea,
-      die_id: null,
-    })
-      .then((result) => {
-        if (!cancelled) {
-          setSummary(result);
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setSummaryError(error instanceof Error ? error.message : "加载 Resistance 动态汇总失败");
-          setSummary(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setSummaryLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [area, hasLimitError, lowerLimitNumber, selectedParsedData.id, summaryArea, upperLimitNumber]);
-
-  const dieSummary = summary?.die_summary || [];
-  const areaSummary = summary?.area_summary || [];
   const dynamicOverallSummary = summary?.overall_summary || {};
 
   const { dieStats, areaStats, valuesByDie } = useMemo(() => {
+    const dieSummary = summary?.die_summary ?? [];
+    const areaSummary = summary?.area_summary ?? [];
     const dieStatsMap = statsByDie(dieSummary);
     const areaStatsMap = statsByDieArea(areaSummary);
     const nextValues = new Map<string, ResistanceHeatmapCell>();
@@ -210,9 +167,9 @@ export function ResistanceVisualizationPanel({ selectedParsedData, onVisualize }
       areaStats: areaStatsMap,
       valuesByDie: nextValues,
     };
-  }, [area, areaSummary, decimalPlaces, dieSummary, metric]);
+  }, [area, decimalPlaces, metric, summary]);
 
-  const firstAvailableDie = valuesByDie.keys().next().value || dieSummary[0]?.die_id || "";
+  const firstAvailableDie = valuesByDie.keys().next().value || summary?.die_summary[0]?.die_id || "";
   const activeDieId = selectedDieId || firstAvailableDie;
   const selectedDieStats = activeDieId ? dieStats.get(activeDieId) : undefined;
   const selectedAreaStats = activeDieId
@@ -221,10 +178,7 @@ export function ResistanceVisualizationPanel({ selectedParsedData, onVisualize }
   const selectedMetricValue = selectedDieId
     ? valuesByDie.get(selectedDieId)?.value
     : valuesByDie.get(activeDieId)?.value;
-  const selectedDiePoints = useMemo(
-    () => (summary?.layout_values || []).filter((point) => point.die_id === activeDieId),
-    [activeDieId, summary?.layout_values],
-  );
+  const selectedDiePoints = summary?.layout_values.filter(point => point.die_id === activeDieId) ?? [];
 
   function updateDecimalPlaces(value: number) {
     if (Number.isFinite(value)) {

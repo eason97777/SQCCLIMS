@@ -60,42 +60,90 @@ def _insert(conn, table, row):
     return dict(row, id=cursor.lastrowid)
 
 
-def _site(conn, map_id, data):
+def _definition(data):
     if not isinstance(data, dict):
         raise ValueError("测点须为对象")
     fields = {key: _text(data, key) for key in ("die_code", "cell", "instance", "purpose", "metric")}
-    return _insert(conn, "map_sites", dict(
-        fields, map_id=map_id, layer=_text(data, "layer", True), name=_text(data, "name", True),
-        x=_number(data, "x", True), y=_number(data, "y", True),
-        geometry_json=_object(data.get("geometry", {})), created_at=now_iso(),
-    ))
+    return dict(fields, layer=_text(data, "layer", True), name=_text(data, "name", True),
+                x=_number(data, "x", True), y=_number(data, "y", True))
+
+
+def _site(conn, map_id, data):
+    fields = _definition(data)
+    return _insert(conn, "map_sites", dict(fields, map_id=map_id, created_at=now_iso(),
+                                           geometry_json=_object(data.get("geometry", {}))))
+
+
+def list_layouts():
+    with db_session() as conn:
+        layouts = rows_dict(conn.execute("SELECT * FROM layout_library ORDER BY id DESC"))
+        for layout in layouts:
+            layout["sites"] = json.loads(layout.pop("sites_json"))
+        return layouts
+
+
+def create_layout(payload):
+    fields = {key: _text(payload, key, True) for key in ("version", "origin", "orientation", "unit", "operator")}
+    sites = payload.get("sites", [])
+    if not isinstance(sites, list):
+        raise ValueError("测点须为列表")
+    sites = [_definition(site) for site in sites]
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM layout_library WHERE version=?", (fields["version"],)).fetchone():
+            raise ConflictError("版图版本已存在，请另存为新版本")
+        row = _insert(conn, "layout_library", dict(fields, created_at=now_iso(),
+                      sites_json=json.dumps(sites, ensure_ascii=False, allow_nan=False)))
+        del row["sites_json"]
+        return dict(row, sites=sites)
 
 
 def _map(conn, sid, operator, data):
     template = _id(data.get("template_id"))
-    fields = {key: _text(data, key, True) for key in ("version", "origin", "orientation", "unit")}
+    library_id = _id(data.get("library_id"))
+    if library_id:
+        if template or data.get("correction"):
+            raise ValueError("请选择独立版图或样品版图之一")
+        source = _find(conn, "SELECT * FROM layout_library WHERE id=?", library_id)
+        fields = {key: source[key] for key in ("version", "origin", "orientation", "unit")}
+        fields["version"] = _text(data, "version") or source["version"]
+        if any(key in data and fields[key] != data[key] for key in ("origin", "orientation", "unit")):
+            raise ValueError("坐标系或单位不同，请先核对版图")
+    else:
+        fields = {key: _text(data, key, True) for key in ("version", "origin", "orientation", "unit")}
     if template:
         # Reuse only site definitions. Never transfer observations or silently convert axes.
         source = _find(conn, "SELECT * FROM wafer_maps WHERE id=?", template)
         if any(source[k] != fields[k] for k in ("origin", "orientation", "unit")):
             raise ValueError("坐标系或单位不同，请先核对版图")
     correction = data.get("correction")
-    changed = None
+    changed = set()
     if correction is not None:
         if not template or source["sample_id"] != sid or not isinstance(correction, dict):
             raise ValueError("请选择本样品的原版图和测点")
-        changed = _id(correction.get("site_id"), True)
-        _find(conn, "SELECT id FROM map_sites WHERE id=? AND map_id=?", changed, template)
+        selected = correction.get("site_ids", [correction.get("site_id")])
+        if not isinstance(selected, list) or not selected:
+            raise ValueError("请指定要配置的测点")
+        changed = {_id(i, True) for i in selected}
+        if len(changed) != len(selected):
+            raise ValueError("测点不可重复")
+        if len(changed) > 1 and set(correction) - {"site_ids", "purpose", "metric", "name", "reason"}:
+            raise ValueError("批量设置仅可修改名称、用途和指标")
+        for key in changed:
+            _find(conn, "SELECT id FROM map_sites WHERE id=? AND map_id=?", key, template)
     layout = _insert(conn, "wafer_maps", dict(fields, sample_id=sid, operator=operator, created_at=now_iso()))
+    if library_id:
+        for site in json.loads(source["sites_json"]):
+            _site(conn, layout["id"], dict(site, geometry={"library_id": library_id, "version": source["version"]}))
     if template:
         for site in conn.execute("SELECT * FROM map_sites WHERE map_id=? ORDER BY id", (template,)):
             values = dict(site)
             geometry = json.loads(site["geometry_json"])
-            if site["id"] == changed:
+            if site["id"] in changed:
                 for field in ("name", "layer", "cell", "instance", "die_code", "x", "y", "purpose", "metric"):
                     if field in correction:
                         values[field] = correction[field]
-                geometry["correction"] = dict(version=source["version"], site_id=changed,
+                geometry["correction"] = dict(version=source["version"], site_id=site["id"],
                                               reason=_text(correction, "reason", True))
             _site(conn, layout["id"], dict(values, geometry=geometry))
     return layout
@@ -152,8 +200,11 @@ def _validate_links(conn, row):
         if step["chip_id"] and step["chip_id"] != chip:
             raise ValueError("追加工艺只适用于所选 Chip")
     if row["sample_step_id"]:
-        _find(conn, """SELECT id FROM mes_sample_steps WHERE id=? AND sample_id=? AND status='completed'""",
-              row["sample_step_id"], sid)
+        step = _find(conn, """SELECT chip_id,chip_ids_json FROM mes_sample_steps
+                              WHERE id=? AND sample_id=? AND status='completed'""", row["sample_step_id"], sid)
+        targets = json.loads(step["chip_ids_json"]) or ([step["chip_id"]] if step["chip_id"] else [])
+        if targets and chip not in targets:
+            raise ValueError("请指定该工步实际处理的 Chip")
     if chip:
         target = _find(conn, "SELECT die_code FROM chips WHERE id=? AND sample_id=?", chip, sid)
     if row["site_id"]:
@@ -162,6 +213,8 @@ def _validate_links(conn, row):
     if chip and row["site_id"] and row["state"] == "confirmed" and row["scope"] in ("chip", "die"):
         if site["die_code"] and site["die_code"] != target["die_code"]:
             raise ValueError("Chip 与测点的 Die 不符，请核对映射")
+    if row["scope"] == "site" and not row["site_id"]:
+        raise ValueError("直接测点须指定位置")
     if row["scope"] == "chip" and not chip:
         raise ValueError("单颗结果须指定 Chip")
     if row["scope"] == "witness":
@@ -186,7 +239,7 @@ def _observe(conn, sid, operator, data):
         raise ValueError("不能更换原件，请撤销后另建关联")
     for key, default, allowed in (
         ("kind", "unknown", ("inline", "offline", "unknown")),
-        ("scope", "wafer", ("chip", "die", "wafer", "region", "witness")),
+        ("scope", "wafer", ("site", "chip", "die", "wafer", "region", "witness")),
         ("state", "pending", ("confirmed", "pending", "withdrawn")),
         ("defect_state", "unknown", ("clear", "defect", "uncovered", "failed", "unknown")),
     ):
@@ -290,18 +343,46 @@ def add_spatial(payload):
         raise ValueError("未知地图操作")
 
 
+def _instant(value):
+    if value:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            raise ValueError("时间须包含时区")
+        return stamp
+
+
 def get_spatial(query):
     if any(len(v) != 1 for v in query.values()):
         raise ValueError("筛选字段不能重复")
     sid = _id(query.get("sample_id", [None])[0], True)
     filters = {k: _id(query[k][0], True) for k in SOURCES + TARGETS if k in query}
+    step = query.get("step", [""])[0]
+    if step:
+        if step[0] not in ("R", "M") or "step_id" in filters or "sample_step_id" in filters:
+            raise ValueError("请选择一种工步身份")
+        filters["step_id" if step[0] == "R" else "sample_step_id"] = _id(step[1:], True)
+    if query.get("metric"):
+        filters["metric"] = query["metric"][0]
+    start, end = (_instant(query.get(key, [""])[0]) for key in ("since", "until"))
+    if start and end and start >= end:
+        raise ValueError("开始时间须早于截止时间")
     with db_session() as conn:
         conn.execute("BEGIN")
         _find(conn, "SELECT id FROM samples WHERE id=?", sid)
         maps = rows_dict(conn.execute("SELECT * FROM wafer_maps WHERE sample_id=? ORDER BY id DESC", (sid,)))
         sites = rows_dict(conn.execute("""SELECT s.* FROM map_sites s JOIN wafer_maps m ON m.id=s.map_id
                                           WHERE m.sample_id=? ORDER BY s.id""", (sid,)))
-        rows = rows_dict(conn.execute("SELECT * FROM observations WHERE sample_id=? ORDER BY id DESC", (sid,)))
+        rows = rows_dict(conn.execute("""
+            SELECT o.*, p.id AS parsed_data_id, p.parser_version, r.record_index, p.raw_data_id,
+                   f.id AS input_file_id, f.original_filename
+            FROM observations o
+            LEFT JOIN parsed_records r ON o.parsed_record_id=r.id AND o.source_sample_id=r.sample_id
+            LEFT JOIN parsed_data p ON p.id=r.parsed_data_id AND p.raw_data_id=r.raw_data_id
+                                   AND p.sample_id=o.source_sample_id
+            LEFT JOIN raw_data_files f ON f.raw_data_id=p.raw_data_id
+                 AND f.id=CASE WHEN json_valid(p.summary_json)
+                          THEN json_extract(p.summary_json, '$.source_file.file_id') END
+            WHERE o.sample_id=? ORDER BY o.id DESC""", (sid,)))
         active = {source: _active_records(conn, source) for source in
                   {r["source_sample_id"] for r in rows if r["parsed_record_id"]}}
     # Filter after resolving revisions. Moving a point must not resurrect its previous assignment.
@@ -310,6 +391,9 @@ def get_spatial(query):
         latest.setdefault(row["link_uid"], row)
     current = [r for r in latest.values() if r["state"] != "withdrawn"
                and all(r[k] == value for k, value in filters.items())]
+    if start or end:
+        current = [r for r in current if (stamp := _instant(r["observed_at"]))
+                   and (not start or stamp >= start) and (not end or stamp < end)]
     current = [dict(r, state="pending", stale=True) if r["parsed_record_id"]
                and r["parsed_record_id"] not in active[r["source_sample_id"]] else r for r in current]
     keys = {(r["test_data_id"], r["parsed_record_id"], r["characterization_file_id"],

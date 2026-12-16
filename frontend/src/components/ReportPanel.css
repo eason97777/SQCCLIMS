@@ -80,3 +80,25 @@
   background: var(--primary);
   border-radius: 3px 3px 0 0;
 }
+.report-bars button {
+  flex: 1;
+  height: 100%;
+  position: relative;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  z-index: 0;
+}
+.report-bars button span {
+  position: absolute;
+  inset: auto 0 0;
+  opacity: .35;
+  z-index: -1;
+}
+.report-bars button:hover,
+.report-bars button[aria-pressed=true] {
+  outline: 2px solid var(--primary);
+  font-weight: 700;
+  opacity: 1;
+}

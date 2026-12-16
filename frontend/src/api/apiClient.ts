@@ -249,8 +249,8 @@ export const apiClient = {
       if (impact.impact_digest) headers.set("X-Impact-Digest", impact.impact_digest);
       if (Object.keys(impact.affected_counts).length) {
         const labels: Record<string, string> = {
-          chips: "Chip", chip_runs: "测试轮次", chip_results: "测试结果", chip_revisions: "实物修订",
-          research_profiles: "实物档案", research_steps: "工步", research_plans: "计划",
+          sample_relations: "实物关系版本", processing_results: "分析结果", chips: "Chip", chip_runs: "测试轮次", chip_results: "测试结果", chip_result_revisions: "测试来源修订", chip_revisions: "实物修订",
+          mes_flow_revisions: "路线版本", research_profiles: "实物档案", research_steps: "工步", research_plans: "计划",
           observations: "证据及修订", research_reports: "研究报告", wafer_maps: "地图", map_sites: "测点",
         };
         const detail = Object.entries(impact.affected_counts)

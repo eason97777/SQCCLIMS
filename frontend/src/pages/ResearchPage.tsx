@@ -6,7 +6,7 @@ import { ChipPanel } from "../components/ChipPanel";
 import { HistoryPanel } from "../components/HistoryPanel";
 import { MeasurementPanel } from "../components/MeasurementPanel";
 import { ReportPanel } from "../components/ReportPanel";
-import { SpatialPanel } from "../components/SpatialPanel";
+import { LayoutLibrary, SpatialPanel } from "../components/SpatialPanel";
 import type { Sample } from "../types/sample";
 import { getSampleDisplayLabel } from "../utils/sampleFields";
 import "./ResearchPage.css";
@@ -71,6 +71,7 @@ export function ResearchPage() {
   const scope = sample && { sampleId: sample.id, operator: operator.trim() };
   return <section className="research">
     <header className="panel research-scope">
+      <Link to="/layouts">独立版图库</Link>
       <label>当前样品
         <select value={sample ? sample.id : ""} onChange={e => setParams({sample_id: e.target.value, tab})}>
           <option value="" disabled>选择项目与样品</option>
@@ -87,10 +88,14 @@ export function ResearchPage() {
     {sample && scope ? <>
       <nav aria-label="研发记录" className="research-tabs">
         {sections.map(([value, label]) => <Link aria-current={value === tab ? "page" : undefined}
-          key={value} to={`/research?sample_id=${sample.id}&tab=${value}`}>{label}</Link>)}
+          key={value} to={`/research?${new URLSearchParams({...Object.fromEntries(params), tab:value})}` }>{label}</Link>)}
       </nav>
+      {params.size > 2 && <p className="rh-line">
+        <span>保留筛选 · {Array.from(params).filter(([key]) => !["tab", "sample_id"].includes(key)).map(([key,v]) => key === "sample_ids" ? `已选 ${v.split(",").length} 件` : key + " " + v).join(" · ")}</span>
+        <button className="ghost-button" onClick={() => setParams({sample_id:String(sample.id),tab})}>清除筛选</button>
+      </p>}
       <div key={sample.id}>
-        {tab === "history" && <HistoryPanel {...scope} />}
+        {tab === "history" && <HistoryPanel {...scope} samples={samples} />}
         {tab === "spatial" && <SpatialPanel {...scope} />}
         {tab === "measurements" && <MeasurementPanel {...scope} />}
         {tab === "chips" && <ChipPanel {...scope} />}
@@ -98,5 +103,15 @@ export function ResearchPage() {
         {!sections.some(([key]) => key === tab) && <p role="alert">未找到该视图，请重新选择。</p>}
       </div>
     </> : <p className="empty-row">{ids.length ? "样品范围无效，请重新选择。" : "选择样品后，可分别建立工艺履历、地图或测试记录。"}</p>}
+  </section>;
+}
+
+export function LayoutPage() {
+  const [operator, setOperator] = useState("");
+  return <section className="research">
+    <header className="panel research-scope panel-section-spacing">
+      <label>操作人<input value={operator} placeholder="登记独立版图前填写" onChange={e=>setOperator(e.target.value)} /></label>
+    </header>
+    <LayoutLibrary operator={operator.trim()} />
   </section>;
 }

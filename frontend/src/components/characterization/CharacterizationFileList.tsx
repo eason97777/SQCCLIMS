@@ -1,3 +1,4 @@
+import { FileLink, FilePreview } from "../common/AuthenticatedFile";
 import type { CharacterizationFile } from "../../types/characterization";
 
 type CharacterizationFileListProps = {
@@ -49,7 +50,7 @@ export function CharacterizationFileList({
         const kind = fileKindLabel(file);
         const preview =
           file.preview_type === "image" ? (
-            <img
+            <FilePreview
               src={`/api/characterization-files/${file.id}/preview`}
               alt={file.original_filename}
             />
@@ -76,13 +77,13 @@ export function CharacterizationFileList({
               <button className="ghost-button" type="button" onClick={() => onPreview(file)}>
                 查看
               </button>
-              <a
+              <FileLink
                 className="ghost-link"
                 href={buildDownloadUrl(file.id)}
                 download={file.original_filename}
               >
                 下载
-              </a>
+              </FileLink>
               <button
                 className="danger-button"
                 type="button"

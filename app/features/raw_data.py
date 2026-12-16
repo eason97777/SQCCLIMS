@@ -13,7 +13,7 @@ from app.deletion import clear_research_dependencies, collect_job_output_paths, 
 from app.features.characterization import preview_type_for_file
 from app.features.samples import build_sample_display_code, generate_sample_uid, get_sample_row
 from app.storage import ensure_upload_root, file_sha256, raw_data_upload_file_path, resolve_data_path, storage_path_for
-from app.validation import now_iso, optional_text, require_text, row_dict, rows_dict, safe_path_part
+from app.validation import positive_id, now_iso, optional_text, require_text, row_dict, rows_dict, safe_path_part
 
 
 def normalize_raw_data_type(value):
@@ -126,17 +126,14 @@ def get_raw_data_list(query_params):
                 FROM artifacts rd
                 {where_sql}
                 ORDER BY rd.created_at DESC, rd.source, rd.source_row_id DESC
-                LIMIT 500
+                LIMIT ?
                 """,
-                args,
+                [*args, -1 if sample_id else 500],
             ).fetchall()
         )
 
 def create_raw_data(payload):
-    try:
-        sample_id = int(payload.get("sample_id", ""))
-    except (TypeError, ValueError):
-        raise ValueError("sample_id must be numeric")
+    sample_id = positive_id(payload.get("sample_id"))
 
     raw_data_name = optional_text(payload, "raw_data_name")
     data_type = normalize_raw_data_type(payload.get("data_type"))

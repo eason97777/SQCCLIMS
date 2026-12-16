@@ -77,7 +77,7 @@ class ScenarioTests(unittest.TestCase):
         history.add_history(changed)
         with self.assertRaises(ConflictError):
             history.add_history(changed)
-        history.add_history(dict(method, expected_revision=1, instruction="v2"))
+        history.add_history(dict(method, expected_revision=1, instruction="v2", reason="update"))
         self.assertEqual(history.get_history(query(sample_id=self.a))["plans"], [a])
         sibling_plans = history.get_history(query(sample_id=sibling))["plans"]
         self.assertEqual([r["revision"] for r in sibling_plans], [2, 1])
@@ -151,7 +151,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(handoff[self.a]["chip_count"], 10)
         self.assertEqual(handoff[self.a]["run_count"], 5)
         self.assertEqual(handoff[self.b]["run_count"], 0)
-        joint = reports.create_report(dict(self.final, required_kinds=["inline"], previous_id=stage["id"]))
+        joint = reports.create_report(dict(self.final, required_kinds=["inline"], scopes=["wafer"], previous_id=stage["id"]))
         counts = joint["result"]["counts"]
         self.assertEqual([counts[k] for k in ("candidates", "selected", "attempted", "valid", "included", "sources")],
                          [10, 6, 5, 4, 3, 1])
@@ -196,7 +196,7 @@ class ScenarioTests(unittest.TestCase):
                                  observed_at="2026-01-01T00:00:00Z", state="confirmed", mapping_ref="die D"))
         request, _ = self.upload([(1, 2, "valid")])
         chips.commit_import(request)
-        body = dict(self.final, required_kinds=["inline"])
+        body = dict(self.final, required_kinds=["inline"], scopes=["die"])
         before = reports.create_report(body)
         self.assertEqual(before["result"]["counts"]["included"], 1)
         changed = chips.create_chip(dict(self.base, chip_uid="C1", design="V1", wafer_uid="A-02",

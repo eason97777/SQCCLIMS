@@ -54,3 +54,17 @@
 }
 .chip-panel [role="alert"] { color: var(--danger); }
 .chip-panel [role="status"] { color: var(--primary-dark); }
+.chip-panel .chip-link {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.chip-link summary { font-weight: 600; }
+.chip-link form { margin-top: 12px; }
+.chip-panel .chip-actions select { min-width: 0; }
+.chip-panel .chip-actions input, .chip-panel .chip-actions select { max-width: 100%; }
+.chip-panel .chip-actions input[type=datetime-local] { min-width: 0; }
+.chip-panel .chip-link fieldset { margin: 0; min-width: 0; border: 0; padding: 0; }
+.chip-link small { line-height: 1.6; }
+.chip-panel .chip-window { align-items: end; }
+.chip-panel .chip-window label { flex: 1 1 155px; }
+.chip-panel .chip-window select { width: 100%; }

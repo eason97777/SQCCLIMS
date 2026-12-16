@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { getResistanceSummary } from "../../api/rawDataApi";
+import { useMemo, useState } from "react";
+import { useResistanceSummary } from "./useResistanceSummary";
 import type {
   ParsedDataRecord,
   ResistanceLayoutValue,
   ResistanceStats,
-  ResistanceSummaryResponse,
 } from "../../types/rawData";
 
 type ResistanceSummaryPanelProps = {
@@ -109,48 +108,11 @@ export function ResistanceSummaryPanel({ parsedData }: ResistanceSummaryPanelPro
   const [lowerLimit, setLowerLimit] = useState("0");
   const [upperLimit, setUpperLimit] = useState("100");
   const [currentPage, setCurrentPage] = useState(1);
-  const [summary, setSummary] = useState<ResistanceSummaryResponse | null>(null);
-  const [summaryLoading, setSummaryLoading] = useState(false);
-  const [summaryError, setSummaryError] = useState("");
-
   const lowerLimitNumber = optionalLimit(lowerLimit);
   const upperLimitNumber = optionalLimit(upperLimit);
-  const hasLimitError = lowerLimitNumber !== null && upperLimitNumber !== null && lowerLimitNumber > upperLimitNumber;
-
-  useEffect(() => {
-    if (hasLimitError) {
-      setSummaryLoading(false);
-      setSummaryError("异常值下限不能大于上限");
-      return;
-    }
-
-    let cancelled = false;
-    setSummaryLoading(true);
-    setSummaryError("");
-    getResistanceSummary(parsedData.id, {
-      cleaning_config: { lower: lowerLimitNumber, upper: upperLimitNumber },
-      metric: "cleaned_value",
-    })
-      .then((result) => {
-        if (!cancelled) {
-          setSummary(result);
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setSummaryError(error instanceof Error ? error.message : "加载 Resistance 汇总失败");
-          setSummary(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setSummaryLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [hasLimitError, lowerLimitNumber, parsedData.id, upperLimitNumber]);
+  const {summary, summaryError, summaryLoading} = useResistanceSummary(
+    parsedData.id, lowerLimitNumber, upperLimitNumber,
+  );
 
   const overall = summary?.overall_summary || {};
   const dieOptions = useMemo(

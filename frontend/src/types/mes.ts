@@ -109,6 +109,7 @@ export type CreateMesRouteStepPayload = {
 
 export type AdvanceMesSampleRoutePayload = {
   action: "skip";
+  flow_revision?: string;
   expected_sample_step_id: number;
   operator?: string;
   note?: string;

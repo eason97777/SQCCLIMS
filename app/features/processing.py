@@ -3,7 +3,7 @@ import math
 
 from app.db import db_session
 from app.features.samples import sample_exists
-from app.validation import now_iso, optional_text, parse_float, row_dict, rows_dict
+from app.validation import positive_id, now_iso, optional_text, parse_float, row_dict, rows_dict
 
 
 ACTIVE_BATCHES_SQL = """
@@ -12,6 +12,7 @@ ACTIVE_BATCHES_SQL = """
 WITH batches AS (
     SELECT p.id, p.raw_data_id, p.sample_id, p.parser_version, f.id AS file_id, f.sha256
     FROM parsed_data p
+    JOIN raw_data d ON d.id=p.raw_data_id AND d.sample_id=p.sample_id
     LEFT JOIN raw_data_files f
       ON f.raw_data_id = p.raw_data_id
      AND f.id = CASE WHEN json_valid(p.summary_json)
@@ -40,7 +41,7 @@ def fetch_processing_source(conn, sample_id=None, metric_name=None, *, counts_on
             {ACTIVE_BATCHES_SQL}
             SELECT
                 a.id AS parsed_data_id,
-                a.file_id AS input_file_id,
+                CASE WHEN pr.raw_data_id=a.raw_data_id THEN a.file_id END AS input_file_id,
                 a.raw_data_id,
                 a.parser_version, a.sha256,
                 pr.record_index,
@@ -199,14 +200,12 @@ def run_processing(payload):
     if sample_id in ("", None):
         sample_id = None
     else:
-        try:
-            sample_id = int(sample_id)
-        except (TypeError, ValueError):
-            raise ValueError("sample_id must be numeric")
+        sample_id = positive_id(sample_id)
 
     metric_name = optional_text(parameters, "metric_name")
 
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         if sample_id and not sample_exists(conn, sample_id):
             raise ValueError("sample_id not found")
         rows = fetch_processing_source(conn, sample_id=sample_id, metric_name=metric_name)
@@ -225,6 +224,8 @@ def run_processing(payload):
         else:
             raise ValueError("unsupported processing method")
 
+        result["source_samples"] = sorted({r["sample_id"] for r in rows})
+        result["manual_ids"] = sorted({r["source_row_id"] for r in rows if r["source"] == "manual"})
         result["source_count"] = len(rows)
         result["parsed_data_ids"] = sorted({r["parsed_data_id"] for r in rows if r["source"] == "parsed"})
         result["unverified_batch_ids"] = sorted({

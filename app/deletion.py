@@ -337,9 +337,9 @@ def _research_impact(conn, entity, key):
     if entity in ("raw_data", "raw_data_files"):
         raw_id = key if entity == "raw_data" else row["raw_data_id"]
         obs = conn.execute("""SELECT * FROM observations WHERE parsed_record_id IN
-                              (SELECT id FROM parsed_records WHERE raw_data_id=?)""", (raw_id,))
+                              (SELECT r.id FROM parsed_records r JOIN parsed_data p ON p.id=r.parsed_data_id WHERE p.raw_data_id=?)""", (raw_id,))
     elif entity == "samples":
-        for table in ("chips", "research_steps", "research_profiles", "research_plans", "wafer_maps"):
+        for table in ("chips", "research_steps", "research_profiles", "research_plans", "mes_flow_revisions", "wafer_maps"):
             affected[table] = [r[0] for r in conn.execute(
                 f"SELECT id FROM {table} WHERE sample_id=? ORDER BY id", (key,))]
         for table, parent, fk in (("chip_runs", "chips", "chip_id"), ("chip_revisions", "chips", "chip_id"),
@@ -356,20 +356,20 @@ def _research_impact(conn, entity, key):
         obs = []
     links = list(obs)
     samples = {n for r in links for n in (r["sample_id"], r["source_sample_id"])}
+    if entity == "samples":
+        relations = conn.execute("""SELECT id,sample_id,related_id FROM sample_relations
+                                 WHERE sample_id=? OR related_id=? ORDER BY id""", (key,key)).fetchall()
+        samples.update(n for r in relations for n in (r["sample_id"],r["related_id"]))
+        affected["sample_relations"] = [r["id"] for r in relations]
     obs_ids = {r["id"] for r in links}
     affected["observations"] = sorted(obs_ids)
-    if entity in ("samples", "performance_datasets"):
-        column = "d.sample_id" if entity == "samples" else "d.id"
-        results = conn.execute(f"""SELECT t.id,t.run_id,d.sample_id FROM chip_results t
-              JOIN performance_dataset_files f ON f.id=t.performance_file_id
-              JOIN performance_datasets d ON d.id=f.dataset_id WHERE {column}=? ORDER BY t.id""", (key,)).fetchall()
-        affected["chip_results"] = [r["id"] for r in results]
-        samples.update(r["sample_id"] for r in results)
-        if entity == "performance_datasets":
-            affected["chip_runs"] = [r[0] for r in conn.execute("""
-                SELECT t.run_id FROM chip_results t JOIN performance_dataset_files f ON f.id=t.performance_file_id
-                GROUP BY t.run_id HAVING MIN(f.dataset_id)=? AND MAX(f.dataset_id)=? ORDER BY t.run_id""", (key, key))]
-    result_ids = set(affected.get("chip_results", []))
+    result_ids, orphan_runs = _result_impact(conn, entity, key, raw_id)
+    affected["chip_results"] = sorted(result_ids)
+    if result_ids:
+        affected["chip_result_revisions"] = [r["id"] for r in conn.execute(
+            "SELECT id,result_id FROM chip_result_revisions ORDER BY id") if r["result_id"] in result_ids]
+    if entity != "samples":
+        affected["chip_runs"] = sorted(orphan_runs)
 
     def depends(item):
         if entity == "test_data" and item["key"] == f"manual:{key}":
@@ -389,6 +389,17 @@ def _research_impact(conn, entity, key):
             report_ids.append(r["id"])
             samples.update(participants)
     affected["research_reports"] = report_ids
+    batches = {r[0] for r in conn.execute("SELECT id FROM parsed_data WHERE raw_data_id=?", (raw_id,))} if raw_id else set()
+    processing_ids = []
+    for r in conn.execute("SELECT id,sample_id,result_json FROM processing_results ORDER BY id"):
+        saved = json.loads(r["result_json"])
+        scope = saved.get("source_samples", [])
+        if ((entity == "samples" and (r["sample_id"] == key or key in scope))
+                or (entity == "test_data" and key in saved.get("manual_ids", []))
+                or batches.intersection(saved.get("parsed_data_ids", []))):
+            processing_ids.append(r["id"])
+            samples.update(scope)
+    affected["processing_results"] = processing_ids
     counts = {k: len(v) for k, v in affected.items() if v}
     if counts:
         sid = key if entity == "samples" else row["sample_id"] if entity != "raw_data_files" else None
@@ -415,7 +426,7 @@ def _research_impact(conn, entity, key):
         original["files"] = [r[0] for r in conn.execute(
             "SELECT id FROM performance_dataset_files WHERE dataset_id=? ORDER BY id", (key,))]
     payload = json.dumps([entity, key, dict(row), affected, original], sort_keys=True)
-    return {"affected_counts": counts, "sample_ids": sorted(samples), "report_ids": report_ids,
+    return {"processing_ids": processing_ids, "affected_counts": counts, "sample_ids": sorted(samples), "report_ids": report_ids,
             "impact_digest": hashlib.sha256(payload.encode()).hexdigest() if counts or original else ""}
 
 
@@ -425,15 +436,41 @@ def clear_research_dependencies(conn, entity, key, expected):
     impact = _research_impact(conn, entity, key)
     if impact["impact_digest"] != (expected or ""):
         raise ConflictError("关联证据或报告范围未确认或已变化，请重新预览")
+    for rid in impact["processing_ids"]:
+        saved = conn.execute("SELECT * FROM processing_results WHERE id=?", (rid,)).fetchone()
+        record_deletion(conn, "processing_results", saved)
+        conn.execute("DELETE FROM processing_results WHERE id=?", (rid,))
     for rid in impact["report_ids"]:
         report = conn.execute("SELECT * FROM research_reports WHERE id=?", (rid,)).fetchone()
         record_deletion(conn, "research_reports", report)
         conn.execute("DELETE FROM research_reports WHERE id=?", (rid,))
-    if entity == "performance_datasets" and impact["affected_counts"].get("chip_runs"):
-        runs = conn.execute("""
-            SELECT t.run_id FROM chip_results t JOIN performance_dataset_files f ON f.id=t.performance_file_id
-            GROUP BY t.run_id HAVING MIN(f.dataset_id)=? AND MAX(f.dataset_id)=?""", (key, key)).fetchall()
-        for run in runs:
-            row = conn.execute("SELECT * FROM chip_runs WHERE id=?", (run[0],)).fetchone()
+    if entity != "samples" and impact["affected_counts"].get("chip_runs"):
+        raw_id = conn.execute("SELECT raw_data_id FROM raw_data_files WHERE id=?", (key,)).fetchone()[0] if entity == "raw_data_files" else key
+        for rid in _result_impact(conn, entity, key, raw_id)[1]:
+            row = conn.execute("SELECT * FROM chip_runs WHERE id=?", (rid,)).fetchone()
             record_deletion(conn, "chip_runs", row)
-            conn.execute("DELETE FROM chip_runs WHERE id=?", (run[0],))
+            conn.execute("DELETE FROM chip_runs WHERE id=?", (rid,))
+
+
+def _result_impact(conn, entity, key, raw_id):
+    where = {
+        "samples": "c.sample_id=?",
+        "performance_datasets": "f.dataset_id=?",
+        "test_data": "t.test_data_id=?",
+        "raw_data": "p.raw_data_id=?",
+        "raw_data_files": "p.raw_data_id=?",
+    }.get(entity)
+    if not where:
+        return set(), set()
+    rows = conn.execute(f"""SELECT t.id,t.run_id FROM chip_results t
+        JOIN chip_runs r ON r.id=t.run_id JOIN chips c ON c.id=r.chip_id
+        LEFT JOIN performance_dataset_files f ON f.id=t.performance_file_id
+        LEFT JOIN parsed_records pr ON pr.id=t.parsed_record_id
+        LEFT JOIN parsed_data p ON p.id=pr.parsed_data_id WHERE {where}""",
+        (raw_id if entity in ("raw_data","raw_data_files") else key,)).fetchall()
+    ids = {r["id"] for r in rows}
+    runs = {r["run_id"] for r in rows}
+    if entity != "samples":
+        runs = {rid for rid in runs if all(row[0] in ids for row in
+                conn.execute("SELECT id FROM chip_results WHERE run_id=?", (rid,)))}
+    return ids, runs

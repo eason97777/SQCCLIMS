@@ -1,3 +1,5 @@
+import type { Sample } from "../types/sample";
+import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { apiClient } from "../api/apiClient";
 import "./HistoryPanel.css";
@@ -21,14 +23,20 @@ type Method = Operation & { id: number; revision: number };
 type Step = Operation & { id: number; performed_at: string; operator: string; reason: string };
 type Plan = { revision: number; operator: string; reason: string; created_at: string; steps: Operation[] };
 type Chip = { id: number; chip_uid: string };
+type MesStep = { id: number; step_name: string; layer_name: string; performed_at: string;
+  status: string; record_id?: number; chip_ids: number[]; details_json?: string };
+type Revision = { id:number; revision:number; operator:string; created_at:string; reason:string };
+type Relation = Revision & { sample_id:number; related_id:number; relation:string; state:string };
+type Metric = Revision & {name:string;unit:string;definition:string};
 type History = {
+  metrics: Metric[]; relations: Relation[];
   project: { sample_code: string; purpose?: string; owner?: string; samples: {
     id: number; sample_display_code: string; status: string; physical_uid?: string; design?: string; group_name?: string;
   }[] };
   profiles: Profile[]; methods: Method[]; plans: Plan[]; chips: Chip[];
   steps: Step[]; undated_steps: Step[];
   runs: { id: number; chip_id: number; chip_uid: string; run_uid: string; tested_at: string; status: string }[];
-  mes_steps: { id: number; step_name: string; layer_name: string; completed_at: string; status: string; record_id?: number }[];
+  mes_steps: MesStep[]; undated_mes: MesStep[];
 };
 type Props = { sampleId: number; operator: string };
 type Save = (action: string, fields: object) => Promise<boolean>;
@@ -82,9 +90,6 @@ function ProfileForm({ data, save }: { data: History; save: Save }) {
 }
 
 function OperationEditor({ data, save }: { data: History; save: Save }) {
-  const latest = data.plans[0];
-  const [plan, setPlan] = useState(latest?.steps ?? []);
-  const [change, setChange] = useState("");
   const [methodId, setMethodId] = useState("");
   const [target, setTarget] = useState("");
   const [name, setName] = useState("");
@@ -93,7 +98,6 @@ function OperationEditor({ data, save }: { data: History; save: Save }) {
   const [at, setAt] = useState("");
   const [reason, setReason] = useState("");
   const [uid, setUid] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join("-"));
-  const revision = data.methods.find(m => m.name === name.trim())?.revision ?? 0;
   const keys = fields.map(field => field.name.trim());
   const invalid = keys.includes("") || new Set(keys).size !== keys.length;
   const invalidNumber = fields.some(f => f.numeric && (String(f.value).trim() === "" || !Number.isFinite(Number(f.value))));
@@ -120,15 +124,9 @@ function OperationEditor({ data, save }: { data: History; save: Save }) {
     }
   }
 
-  function move(index: number, by: number) {
-    const next = [...plan];
-    next.splice(index + by, 0, ...next.splice(index, 1));
-    setPlan(next);
-  }
-
   return <section className="panel">
-    <h3>研发工步</h3>
-    <p>独立编排与登记，不推进 MES 路线。常用工序仍可在「工艺记录」填写。</p>
+    <h3>补录已完成工步</h3>
+    <p>用于补录计划外的实际操作。编排、执行和返工请使用上方样品 Flow。</p>
     <div className="rh-grid">
       <label>复用方法<select value={methodId} onChange={e => {
         const method = data.methods.find(m => m.id === Number(e.target.value));
@@ -139,29 +137,25 @@ function OperationEditor({ data, save }: { data: History; save: Save }) {
         {data.methods.map(m => <option key={m.id} value={m.id}>#{m.id} · {m.name} · v{m.revision}</option>)}
       </select></label>
       <label>工步名称<input value={name} onChange={e => { setName(e.target.value); setMethodId(""); }} /></label>
-      <label>操作说明<input value={instruction} onChange={e => setInstruction(e.target.value)} /></label>
+      <label>操作说明<input value={instruction} onChange={e => { setMethodId(""); setInstruction(e.target.value); }} /></label>
     </div>
     {fields.map((field, index) => <div className="rh-line" key={index}>
       {(["name", "value", "unit"] as const).map((key, i) => {
         const label = ["参数名", "值或文本", "单位"][i];
         return <input key={key} aria-label={`${label} ${index + 1}`} placeholder={label} value={field[key]}
           type={key === "value" && field.numeric ? "number" : "text"} step="any"
-          onChange={e => setFields(fields.map((f, j) => j === index ? { ...f, [key]: e.target.value } : f))} />;
+          onChange={e => { if (key !== "value") setMethodId(""); setFields(fields.map((f, j) => j === index ? { ...f, [key]: e.target.value } : f)); }} />;
       })}
       <select aria-label={`参数类型 ${index + 1}`} value={field.numeric ? "number" : "text"}
-        onChange={e => setFields(fields.map((f, j) => j === index ? { ...f, numeric: e.target.value === "number" } : f))}>
+        onChange={e => { setMethodId(""); setFields(fields.map((f, j) => j === index ? { ...f, numeric: e.target.value === "number" } : f)); }}>
         <option value="number">数值</option><option value="text">文本</option>
       </select>
-      <button className="ghost-button" onClick={() => setFields(fields.filter((_, j) => j !== index))}>移除</button>
+      <button className="ghost-button" onClick={() => { setMethodId(""); setFields(fields.filter((_, j) => j !== index)); }}>移除</button>
     </div>)}
     {invalidNumber && <p role="alert">请补充数值或切换为文本。</p>}
     {invalid && <p role="alert">参数名不能为空或重复。</p>}
     <div className="rh-line">
-      <button className="ghost-button" onClick={() => setFields([...fields, { name: "", value: "", unit: "", numeric: true }])}>＋ 参数</button>
-      <button className="ghost-button" disabled={!ready}
-        onClick={() => void save("method", { name, instruction, parameters: op.parameters, expected_revision: revision })}>
-        保存为方法 v{revision + 1}
-      </button>
+      <button className="ghost-button" onClick={() => { setMethodId(""); setFields([...fields, { name: "", value: "", unit: "", numeric: true }]); }}>＋ 参数</button>
     </div>
     <div className="rh-grid">
       <label>作用对象<select value={target} onChange={e => setTarget(e.target.value)}>
@@ -173,23 +167,7 @@ function OperationEditor({ data, save }: { data: History; save: Save }) {
     </div>
     <div className="rh-line">
       <button disabled={!ready || !target} onClick={() => void record()}>确认实际参数并登记</button>
-      <button className="ghost-button" disabled={!ready || !target} onClick={() => setPlan([...plan, op])}>加入计划草稿</button>
       <button className="ghost-button" onClick={() => load()}>清空输入</button>
-    </div>
-    <h4>后续计划 · 当前版本 {latest?.revision ?? 0}</h4>
-    {!plan.length && <p>暂无计划。可直接登记实际工步。</p>}
-    {plan.map((step, i) => <div key={i} className="rh-line">
-      <span>{i + 1}. {describe(step, data.chips)}</span>
-      <button className="ghost-button" onClick={() => load(step)}>带入实做</button>
-      <button className="ghost-button" disabled={!i} onClick={() => move(i, -1)}>上移</button>
-      <button className="ghost-button" disabled={i === plan.length - 1} onClick={() => move(i, 1)}>下移</button>
-      <button className="ghost-button" onClick={() => setPlan(plan.filter((_, j) => j !== i))}>跳过</button>
-    </div>)}
-    <div className="rh-line">
-      <input aria-label="计划变更原因" placeholder="计划变更原因" value={change} onChange={e => setChange(e.target.value)} />
-      <button disabled={!change.trim()} onClick={async () => {
-        if (await save("plan", { steps: plan, reason: change, expected_revision: latest?.revision ?? 0 })) setChange("");
-      }}>保存计划版本</button>
     </div>
     <details><summary>计划变更记录（{data.plans.length}）</summary>
       {data.plans.map(p => <p key={p.revision}>v{p.revision} · {p.operator} · {time(p.created_at)} · {p.reason}<br />
@@ -199,7 +177,11 @@ function OperationEditor({ data, save }: { data: History; save: Save }) {
 }
 
 function Timeline({ sampleId, data }: { sampleId: number; data: History }) {
-  const [filter, setFilter] = useState({ chip: "", at: "", step: "", run: "" });
+  const [params] = useSearchParams();
+  const requested = params.get("run_id") || "";
+  const chip = params.get("chip_id") || "";
+  const invalid = requested && !data.runs.some(r => String(r.id) === requested && (!chip || String(r.chip_id) === chip));
+  const [filter, setFilter] = useState({ chip, at: "", step: "", run: requested });
   const run = data.runs.find(item => String(item.id) === filter.run);
   const at = run?.tested_at || (filter.at ? new Date(filter.at).toISOString() : "");
   const [response, setResponse] = useState<{ filter: typeof filter; history?: History; error?: string }>();
@@ -210,7 +192,8 @@ function Timeline({ sampleId, data }: { sampleId: number; data: History }) {
     if (!scoped) return;
     let active = true;
     apiClient.get<History>(endpoint, {
-      sample_id: sampleId, chip_id: filter.chip, at, step_id: filter.step,
+      sample_id: sampleId, chip_id: filter.chip, at, step_id: filter.step.startsWith("M") ? "" : filter.step,
+      sample_step_id: filter.step.startsWith("M") ? filter.step.slice(1) : "",
     }).then(history => {
       if (active) setResponse({ filter, history });
     }).catch(err => {
@@ -219,6 +202,7 @@ function Timeline({ sampleId, data }: { sampleId: number; data: History }) {
     return () => { active = false; };
   }, [sampleId, filter, at, scoped]);
 
+  if (invalid) return <p role="alert">该轮次与所选实物不符，请清除筛选。</p>;
   return <section className="panel">
     <h3>实际履历与测试回查</h3>
     <div className="rh-grid">
@@ -238,29 +222,33 @@ function Timeline({ sampleId, data }: { sampleId: number; data: History }) {
       <label>工步反查后续轮次<select value={filter.step}
         onChange={e => setFilter({ chip: "", at: "", run: "", step: e.target.value })}>
         <option value="">全部工步</option>
+        {data.mes_steps.filter(s => s.record_id).map(s => <option key={"M"+s.id} value={"M"+s.id}>M{s.id} · {s.step_name} · {time(s.performed_at)}</option>)}
         {data.steps.map(s => <option key={s.id} value={s.id}>#{s.id} · {s.name} · {time(s.performed_at)}</option>)}
       </select></label>
     </div>
     {at && <p>仅列出 {time(at)} 前已发生的工步。时间相同或未知的工步单列待核。</p>}
     {!view ? <p>{response?.filter === filter ? response.error : "查询中…"}</p> : <>
       {filter.step && <p>涉及的 Chip · {view.chips.map(c => c.chip_uid).join("、") || "暂无记录"}</p>}
-      {!view.steps.length && <p>当前范围暂无时间明确的研发工步。</p>}
-      {[...view.steps, ...view.undated_steps].map(s => <div key={s.id} className="rh-line">
-        <strong>#{s.id} · {view.undated_steps.includes(s) && "先后待核 · "}{time(s.performed_at)}</strong>
-        <span>{describe(s, data.chips)} · {s.operator} {s.reason}
-          {s.method_id && ` · 方法 v${data.methods.find(m => m.id === s.method_id)?.revision}`}</span>
+      {!filter.step.startsWith("M") && [...view.steps, ...view.undated_steps].map(s => <div key={s.id} className="rh-line">
+        <strong>R{s.id} · {view.undated_steps.includes(s) && "先后待核 · "}{time(s.performed_at)}</strong>
+        <span>{describe(s, data.chips)} · {s.operator} {s.reason}</span>
+        <Link to={`/research?sample_id=${sampleId}&tab=spatial&step=R${s.id}`}>查看表征</Link>
       </div>)}
-      {!filter.step && <details><summary>MES 路线（{view.mes_steps.length}）</summary>
-        {view.mes_steps.map(m => <p key={m.id}>{m.layer_name} · {m.step_name} · {m.status}
-          {m.record_id && ` · 记录 #${m.record_id}`} · {time(m.completed_at)}</p>)}
-      </details>}
+      {(!filter.step || filter.step.startsWith("M")) && [...view.mes_steps, ...view.undated_mes].map(m =>
+        <div className="rh-line" key={m.id}>
+          <strong>M{m.id} · {m.layer_name} · {m.step_name}</strong>
+          <span>{m.chip_ids.length ? data.chips.filter(c=>m.chip_ids.includes(c.id)).map(c=>c.chip_uid).join("、") : "样品共同"}
+            · {m.status} {m.record_id && (view.undated_mes.includes(m) ? "先后待核" : time(m.performed_at))}</span>
+          {m.record_id && <Link to={`/research?sample_id=${sampleId}&tab=spatial&step=M${m.id}`}>表征与原件</Link>}
+        </div>)}
       <h4>{filter.step ? "工步后的测试" : "范围内测试"}（{view.runs.length}）</h4>
       {view.runs.map(r => <p key={r.id}>{time(r.tested_at)} · {r.chip_uid} · {r.run_uid} · {r.status}</p>)}
     </>}
   </section>;
 }
 
-export function HistoryPanel({ sampleId, operator }: Props) {
+export function HistoryPanel({ sampleId, operator, samples }: Props & {samples: Sample[]}) {
+  const [scopeParams] = useSearchParams();
   const [data, setData] = useState<History>();
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -286,6 +274,12 @@ export function HistoryPanel({ sampleId, operator }: Props) {
     }
     setBusy(true);
     try {
+      if (action === "relation" || action === "metric") {
+        await apiClient.postJson(endpoint, { ...fields, action, sample_id:sampleId, operator });
+        setRefresh(v=>v+1);
+        setMessage("新版本已保存");
+        return true;
+      }
       const row = await apiClient.postJson<Step | Profile | Method | Plan, object>(endpoint,
         { ...fields, action, sample_id: sampleId, operator });
       // Apply only the acknowledged write. Other drafts retain their own revision base.
@@ -326,9 +320,47 @@ export function HistoryPanel({ sampleId, operator }: Props) {
       }}>刷新履历</button>
     </div>
     {data && <fieldset disabled={busy}>
+      <section className="panel rh-line">
+        <Link to={`/process-records?sample_id=${sampleId}`}>工艺库与样品 Flow</Link>
+        <Link to={`/process-records?sample_id=${sampleId}&tab=run`}>执行当前工步</Link>
+      </section>
       <ProfileForm data={data} save={save} />
+      <details className="panel"><summary>关联实物与历史对照</summary>
+        <form className="rh-grid" onSubmit={async e=>{
+          e.preventDefault();
+          const form=e.currentTarget;
+          const input=Object.fromEntries(new FormData(form));
+          const id=Number(input.related_id);
+          const old=data.relations.find(r=>r.sample_id===id || r.related_id===id);
+          if (await save("relation",{...input,expected_revision:old?.revision ?? 0})) form.reset();
+        }}>
+          <label>另一实物<select name="related_id" required><option value="">请选择</option>
+            {samples.filter(s=>s.id!==sampleId).map(s=><option key={s.id} value={s.id}>{s.sample_display_code} · {s.sample_uid}</option>)}</select></label>
+          <label>关系说明<input name="relation" required placeholder="如本样品切自另一实物" /></label>
+          <label>状态<select name="state"><option value="confirmed">确认</option><option value="withdrawn">撤回</option></select></label>
+          <label>核对依据<input name="reason" required /></label><button>保存关系版本</button>
+        </form>
+        {data.relations.map(r=><p key={r.id}>
+          <Link to={`/research?sample_id=${r.sample_id===sampleId?r.related_id:r.sample_id}`}>#{r.sample_id} → #{r.related_id}</Link>
+          {" "}v{r.revision} · {r.state==="withdrawn"?"已撤回":"确认"} · {r.relation} · {r.reason} · {r.operator} · {time(r.created_at)}
+        </p>)}
+      </details>
+      <details className="panel"><summary>指标定义与版本</summary>
+        <form className="rh-grid" onSubmit={async e=>{
+          e.preventDefault();
+          const form=e.currentTarget;
+          const input=Object.fromEntries(new FormData(form));
+          const old=data.metrics.find(r=>r.name===String(input.name).trim() && r.unit===String(input.unit).trim());
+          if (await save("metric",{...input,expected_revision:old?.revision ?? 0})) form.reset();
+        }}>
+          <label>指标名<input name="name" required /></label><label>单位<input name="unit" required /></label>
+          <label>定义<input name="definition" required /></label><label>版本依据<input name="reason" required /></label>
+          <button>保存指标版本</button>
+        </form>
+        {data.metrics.map(m=><p key={m.id}>#{m.id} · {m.name} ({m.unit}) v{m.revision} · {m.definition} · {m.reason} · {m.operator} · {time(m.created_at)}</p>)}
+      </details>
       <OperationEditor data={data} save={save} />
-      <Timeline key={data.steps.length + data.undated_steps.length} data={data} sampleId={sampleId} />
+      <Timeline key={scopeParams.toString() + "/" + (data.steps.length + data.undated_steps.length)} data={data} sampleId={sampleId} />
     </fieldset>}
   </div>;
 }

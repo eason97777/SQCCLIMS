@@ -33,6 +33,9 @@ export type ProcessRecord = {
 };
 
 export type ProcessRecordPayload = {
+  flow_revision?: string;
+  operator?: string;
+  performed_at?: string;
   id?: number;
   sample_id: number;
   sample_step_id?: number;

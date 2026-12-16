@@ -155,3 +155,10 @@ def first_present(record, keys, default=None):
         if key in record:
             return record.get(key)
     return default
+
+
+def positive_id(value, label="sample_id"):
+    text = str(value).strip()
+    if not text.isascii() or not text.isdecimal() or len(text) > 19 or not 0 < int(text) < 2**63:
+        raise ValueError(f"{label} 必须为正整数")
+    return int(text)

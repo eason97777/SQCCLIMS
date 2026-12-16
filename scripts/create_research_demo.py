@@ -8,13 +8,64 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def add_sources(sample_id):
+    """Synthetic captures in a disposable lab. No instrument data is required."""
+    import struct
+    import zlib
+    from app.features import characterization, raw_data, parsing, spatial, history, processing, test_data
+    base = dict(sample_id=sample_id, operator="模拟组")
+    history.add_history(dict(base, action="metric", name="CD", unit="nm", definition="模拟线宽",
+                             expected_revision=0, reason="示范指标定义"))
+    def chunk(name, payload):
+        return (struct.pack(">I",len(payload)) + name + payload
+                + struct.pack(">I", zlib.crc32(name + payload)))
+    image = bytearray()
+    for y in range(256):
+        image.append(0)
+        for x in range(512):
+            image.append(210 if 15 < y < 241 and (x % 64 < 18 or (x-225)**2+(y-110)**2<81) else 48)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR",struct.pack(">IIBBBBB",512,256,8,0,0,0,0))
+           + chunk(b"IDAT",zlib.compress(image)) + chunk(b"IEND",b""))
+    photo = characterization.create_characterization_files(dict(base,category="模拟图像",technique="光学"),
+                       [dict(filename="模拟标记.png",content=png,mime_type="image/png")])
+    sites = spatial.get_spatial({"sample_id":[str(sample_id)]})["sites"]
+    first = sites[0]
+    shared = test_data.create_test_data(dict(base, test_name="WAT", metric_name="Rs", unit="ohm", numeric_value=0,
+                                             measured_at="2026-01-02T10:00:00Z"))
+    for site in sites[:2]:
+        spatial.add_spatial(dict(base,action="observation",test_data_id=shared["id"],site_id=site["id"],
+                                 mapping_ref="合成共享结构 R1", scope="region", purpose="WAT", kind="inline",
+                                 observed_at="2026-01-02T10:00:00Z",state="confirmed"))
+    for site, state in zip(sites[1:5], ("clear", "uncovered", "failed", "unknown")):
+        spatial.add_spatial(dict(base,action="observation",characterization_file_id=photo["ids"][0],
+                                 site_id=site["id"],kind="offline",scope="site",state="confirmed",defect_state=state,
+                                 mapping_ref="合成光学检查",locator={"x":site["id"]/10,"y":0.25},purpose="缺陷演示"))
+    spatial.add_spatial(dict(base, action="observation",characterization_file_id=photo["ids"][0],
+                         site_id=first["id"],kind="offline",scope="site",state="confirmed",defect_state="defect",
+                         mapping_ref="合成图像示例",locator={"x":225/512,"y":110/256},
+                         observed_at="2026-01-02T16:00:00Z",purpose="缺陷演示"))
+    spatial.create_layout(dict(version="DEMO-GDS-2",origin="0,0",orientation="XY",unit="um",operator="模拟组",
+                        sites=[dict(name=f"P{i}", layer="L1", cell="Gate", instance=str(i), purpose="WAT",
+                                    metric="R",x=i*25,y=10) for i in range(4)]))
+    rows = [["A1"] + [str(i) for i in range(12)]]
+    rows += [["R"+str(i)] + [str(i+j) for j in range(12)] for i in range(12)]
+    rows[1][2:4] = ["NA","111"]
+    for kind, filename, content in (
+            ("resistance","电阻.csv","\n".join(",".join(row) for row in rows).encode()),
+            ("cd_sem","CD.csv",(ROOT/"templates"/"cd_sem_template.csv").read_bytes())):
+        raw = raw_data.create_raw_data(dict(base,data_type=kind,raw_data_name=filename))
+        raw_data.upload_raw_data_files(raw["id"],[dict(filename=filename,content=content)])
+        parsing.parse_raw_data(raw["id"])
+    processing.run_processing(dict(sample_id=sample_id, method="stats", job_name="模拟阶段统计"))
+
+
 def create(target):
     target.mkdir(parents=True, exist_ok=False)
     os.environ["LIMS_DATA_DIR"] = str(target)
     os.environ["LIMS_ARCHIVE_DIR"] = str(target / "archive")
     sys.path.insert(0, str(ROOT))
     from app import config
-    from app.features import chips, history, performance, reports, samples, spatial, test_data
+    from app.features import chips, history, mes, performance, reports, samples, spatial, test_data
     from app.migrations import init_db, run_migrations
 
     config.configure_paths(target)
@@ -27,7 +78,10 @@ def create(target):
         data = dict(sample_id=sid, operator="模拟数据")
         history.add_history(dict(data, action="profile", expected_revision=0, physical_uid=code + "-W1",
                                  purpose="合成线宽分布对照", batch_ref="BATCH-01", design="DEMO-V1", owner="模拟组", kind="wafer"))
-        step = history.add_history(dict(data, action="step", name="光刻", instruction="模拟工艺",
+        if index == 0:
+            method = history.add_history(dict(data, action="method", name="光刻", instruction="模拟工艺",
+                       parameters={"演示参数":{"value":1,"unit":"1"}}, expected_revision=0))
+        step = history.add_history(dict(data, action="step", method_id=method["id"], name="光刻", instruction="模拟工艺",
                                         parameters={"演示参数": {"value": index+1, "unit": "1"}},
                                         request_uid=code, performed_at="2026-01-01T08:00:00Z"))
         layout = spatial.add_spatial(dict(data, action="map", version="DEMO-1", origin="0,0",
@@ -63,7 +117,27 @@ def create(target):
                                        previous_id=first["id"], source="chip", condition_key="K1",
                                        design="DEMO-V1", channel="Q0", metric_name="score", unit="1",
                                        required_kinds=["inline"], evidence_metric="CD", evidence_unit="nm",
-                                       fab_parameter="演示参数"))
+                                       fab_method_id=str(method["id"]), fab_unit="1", fab_parameter="演示参数"))
+    for n, sid in enumerate(ids):
+        flow = mes.get_sample_flow({"sample_id":[str(sid)]})
+        base = dict(sample_id=sid, operator="模拟组")
+        if n == 0:
+            calibration = history.add_history(dict(base, action="method", name="台阶仪校准",
+                        instruction="记录标准片读数", parameters={"高度":{"value":20,"unit":"nm"}},expected_revision=0))
+        custom = dict(step_name=calibration["name"],layer_name="检查",form_kind="custom",
+                      method_id=calibration["id"], parameters=calibration["parameters"])
+        standard = dict(step_name="检测" if n else "光刻", layer_name="L1", form_kind="standard")
+        mes.save_sample_flow(dict(base, expected_revision=flow["revision"],reason="演示不同样品路线",
+                                  steps=[standard, custom] if n else [custom,standard,custom]))
+    add_sources(ids[0])
+    history.add_history(dict(sample_id=ids[0],action="relation",related_id=ids[1],operator="模拟组",
+                        state="confirmed",relation="同批对照片",expected_revision=0,reason="合成对照"))
+    # A sibling shares a project and method library, but no executable steps.
+    sibling = samples.create_sample(dict(sample_code="DEMO-A", name="模拟片", category="CD", batch="02"))
+    history.add_history(dict(sample_id=sibling["id"], operator="模拟组", action="profile", expected_revision=0,
+                             kind="piece", physical_uid="DEMO-A-P2", origin="DEMO-A-W1", batch_ref="BATCH-02"))
+    history.add_history(dict(sample_id=sibling["id"], operator="模拟组", action="relation", related_id=ids[0],
+                             state="confirmed", relation="切片来自原片", expected_revision=0,reason="合成切片示例"))
     print("Demo report counts", final["result"]["counts"])
     print("Demo directory", target)
 

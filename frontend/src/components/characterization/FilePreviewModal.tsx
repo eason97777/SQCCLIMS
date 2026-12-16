@@ -1,3 +1,4 @@
+import { FileLink, FilePreview } from "../common/AuthenticatedFile";
 import type { CharacterizationFile } from "../../types/characterization";
 import { getSampleDisplayCode } from "../../utils/sampleFields";
 import { formatDateTime } from "../../utils/formatDate";
@@ -53,13 +54,13 @@ export function FilePreviewModal({
             <h3 id="file-preview-title">{file.title || file.original_filename}</h3>
           </div>
           <div className="modal-actions">
-            <a
+            <FileLink
               className="download-button"
               href={downloadUrl}
               download={file.original_filename}
             >
               下载原始文件
-            </a>
+            </FileLink>
             <button className="ghost-button" type="button" onClick={onClose}>
               关闭
             </button>
@@ -109,7 +110,7 @@ export function FilePreviewModal({
                   切换适配/原始大小
                 </button>
               </div>
-              <img
+              <FilePreview
                 className={`preview-image ${imageFit ? "fit" : ""}`}
                 src={previewUrl}
                 alt={file.original_filename}
@@ -117,10 +118,10 @@ export function FilePreviewModal({
             </>
           ) : null}
           {file.preview_type === "pdf" ? (
-            <iframe
+            <FilePreview pdf
               className="preview-frame"
               src={previewUrl}
-              title={file.original_filename}
+              alt={file.original_filename}
             />
           ) : null}
           {file.preview_type === "text" ? (

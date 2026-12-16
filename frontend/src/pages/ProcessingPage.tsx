@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getSamples } from "../api/samplesApi";
-import { getTestData } from "../api/testDataApi";
+import { apiClient } from "../api/apiClient";
+import { Link } from "react-router-dom";
 import { ProcessingHistoryTable } from "../components/processing/ProcessingHistoryTable";
 import { ProcessingParamForm } from "../components/processing/ProcessingParamForm";
 import { ProcessingResultViewer } from "../components/processing/ProcessingResultViewer";
@@ -49,7 +50,7 @@ export function ProcessingPage() {
       }
 
       try {
-        const rows = await getTestData();
+        const {items: rows} = await apiClient.get<{items: {metric_name:string}[]}>("/api/measurements");
         if (active) {
           const metrics = Array.from(
             new Set(rows.map((row) => row.metric_name).filter(Boolean)),
@@ -85,6 +86,8 @@ export function ProcessingPage() {
         <div>
           <p className="eyebrow">Analysis</p>
           <h2>数据分析</h2>
+          <p>当前处理使用同一批次的有效测量，单位分开计算。</p>
+          <Link to="/raw-data">原始数据与专业图表</Link> · <Link to="/research?tab=measurements">测量分布与定位</Link> · <Link to="/research?tab=reports">阶段与联合报告</Link>
         </div>
       </div>
 

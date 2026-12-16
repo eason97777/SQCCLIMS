@@ -21,7 +21,7 @@ from app.features.mes import advance_mes_sample_route, create_mes_route_layer, c
 from app.features.parsing import create_mock_parsed_data, get_parsed_data_detail, get_parsed_data_list, get_parsed_data_records, get_parsed_record_options, parse_raw_data
 from app.features.performance import create_performance_dataset, delete_performance_dataset, get_performance_dataset_files, get_performance_datasets
 from app.features.process_records import lookup_process_sample, save_process_record, search_process_field_suggestions, search_process_layers, search_process_samples
-from app.features import chips, history, reports, spatial
+from app.features import chips, history, reports, spatial, mes
 from app.features.processing import get_measurements, get_processing_results, run_processing
 from app.features.raw_data import create_raw_data, delete_raw_data, delete_raw_data_file, get_raw_data_detail, get_raw_data_list, raw_data_file_row, upload_raw_data_files
 from app.features.samples import create_sample, delete_sample, get_samples, update_sample
@@ -168,11 +168,21 @@ class AppHandler(BaseHTTPRequestHandler):
             return self.send_json(research_preview("characterization_files", key))
         if method == "GET" and path == "/api/summary":
             return self.send_json(get_summary())
+        if path == "/api/sample-flow":
+            if method == "GET":
+                return self.send_json(mes.get_sample_flow(query))
+            if method == "POST":
+                return self.send_json(mes.save_sample_flow(self.read_json()))
         if path == "/api/research-history":
             if method == "GET":
                 return self.send_json(history.get_history(query))
             if method == "POST":
                 return self.send_json(history.add_history(self.read_json()), status=201)
+        if path == "/api/layout-library":
+            if method == "GET":
+                return self.send_json(spatial.list_layouts())
+            if method == "POST":
+                return self.send_json(spatial.create_layout(self.read_json()), status=201)
         if path == "/api/spatial":
             if method == "GET":
                 return self.send_json(spatial.get_spatial(query))
@@ -183,6 +193,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self.send_json(chips.get_chips(query))
             if method == "POST":
                 return self.send_json(chips.create_chip(self.read_json()), status=201)
+        if method == "POST" and path.startswith("/api/chips/") and path.endswith("/results"):
+            key = self.path_id(path[:-len("/results")], "/api/chips/")
+            return self.send_json(chips.link_result(key, self.read_json()), status=201)
         if method == "GET" and path.startswith("/api/chips/") and path.endswith("/results"):
             key = self.path_id(path[:-len("/results")], "/api/chips/")
             return self.send_json(chips.get_chip_results(key, query))

@@ -1,0 +1,1 @@
+ALTER TABLE research_methods ADD COLUMN reason TEXT NOT NULL DEFAULT '';

@@ -803,6 +803,58 @@ def check_research(base, passes):
     call(f"research-reports/{report['id']}", expected=404)
     check(impact["report_ids"] == [first["id"], report["id"]] and len(call(f"chips/{cid}/results")) == 1,
           "preview accounts for stage and chip reports, deletion preserves unrelated results")
+    sample = call("samples?query=LAB")[0]
+    updated_sample = call(f"samples/{sid}", dict(sample, owner="line-team", status="测试中"),
+                          role="write", method="PUT")
+    matches = call("samples?" + urllib.parse.urlencode({"query": "line-team", "status": "测试中"}))
+    check(updated_sample["sample_uid"] == sample["sample_uid"] and [s["id"] for s in matches] == [sid],
+          "sample update retains UID and combines owner and status filters")
+    for endpoint in ("research-history"+scope, "measurements"+scope, "project-handoff", "chips"+scope,
+                     "research-reports", f"samples/{sid}/archive-status", f"samples/{sid}/delete-preview"):
+        call(endpoint, role="unknown", expected=401)
+        call(endpoint, role="read")
+    for endpoint in ("spatial", "research-history", "research-reports", "chips",
+                     "chip-test-imports/preview", "chip-test-imports", "process-records"):
+        call(endpoint, {}, role="unknown", expected=401)
+        call(endpoint, {}, role="read", expected=403)
+    passes.append("viewer, writer and anonymous research role boundaries")
+    for endpoint in ("sample-flow", "layout-library", f"chips/{cid}/results"):
+        call(endpoint, role="unknown", expected=401)
+        call(endpoint, {}, expected=403)
+    layout_definition = post("layout-library", operator="lab", version="L2", origin="0", orientation="XY",
+                             unit="um", sites=[dict(layer="L", name="P", x=1, y=0)])
+    check(call("layout-library")[0] == layout_definition, "layout library before sample binding")
+    call("sample-flow", {}, role="unknown", expected=401)
+    flow = call("sample-flow" + scope)
+    method = post("research-history", **fields, name="Inspect", action="method",
+                  expected_revision=0, instruction="demo", parameters={"CD":{"value":0,"unit":"nm"}})
+    custom = dict(step_name="Inspect", layer_name="L", form_kind="custom", method_id=method["id"],
+                  parameters=method["parameters"], chip_ids=[cid])
+    edit = dict(**fields, expected_revision=flow["revision"], reason="demo", steps=[custom,custom])
+    updated = post("sample-flow", **edit)
+    call("sample-flow", edit, role="write", expected=409)
+    start, next_step = updated["route"]["steps"]
+    submit = dict(**fields, stage="Inspect", sample_step_id=start["id"], layer_name="L",
+                  status="submitted", details={"parameters":custom["parameters"]}, flow_revision=updated["revision"])
+    record = post("process-records", **submit)
+    check(post("process-records", **submit)["id"] == record["id"] and
+          call("sample-flow"+scope)["route"]["current_sample_step_id"] == next_step["id"],
+          "custom flow submission idempotent, stale reorder refused")
+    revised = post("sample-flow", **fields, action="backfill_time", sample_step_id=start["id"],
+                   reason="timestamp", expected_revision=call("sample-flow"+scope)["revision"],
+                   performed_at="2026-04-01T00:00:00Z")
+    check(len(revised["revisions"]) == 2, "sample flow time supplement is revisioned")
+    value = post("test-data", **fields, test_name="demo", metric_name="Q", numeric_value=0, unit="1")
+    link = dict(**fields, source="manual", source_row_id=value["id"], channel="1", device_id="D",
+                condition_key="K2", conditions={"K2":{"setting":"demo"}}, run_uid="R2", status="valid",
+                tested_at="2026-04-02T00:00:00Z")
+    call(f"chips/{cid}/results", link, role="write", expected=400)
+    added = post(f"chips/{cid}/results", **link, channel_ref="setup")
+    check(added["value"] == 0 and added["test_data_id"] == value["id"], "link existing measurement with channel evidence")
+    request = dict(**fields, action="metric", name="Q", unit="1", definition="demo", reason="initial", expected_revision=0)
+    post("research-history", **request)
+    call("research-history", request, role="write", expected=409)
+    check(call("research-history"+scope)["metrics"][0]["definition"] == "demo", "metric definition version checks")
 
 
 def run() -> int:

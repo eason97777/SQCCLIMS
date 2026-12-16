@@ -6,7 +6,7 @@ from app.db import db_session, record_deletion
 from app.features.samples import get_sample_row
 from app.deletion import clear_research_dependencies, remove_files, require_delete_checkpoint
 from app.storage import resolve_data_path, save_uploaded_file, storage_path_for
-from app.validation import now_iso, optional_text, require_text, row_dict, rows_dict, safe_path_part
+from app.validation import positive_id, now_iso, optional_text, require_text, row_dict, rows_dict, safe_path_part
 
 
 def get_performance_datasets(query_params):
@@ -34,9 +34,9 @@ def get_performance_datasets(query_params):
                 JOIN samples s ON s.id = pd.sample_id
                 {where_sql}
                 ORDER BY pd.created_at DESC, pd.id DESC
-                LIMIT 500
+                LIMIT ?
                 """,
-                args,
+                [*args, -1 if sample_id else 500],
             ).fetchall()
         )
 
@@ -61,10 +61,7 @@ def create_performance_dataset(fields, files):
     if not files:
         raise ValueError("at least one file is required")
 
-    try:
-        sample_id = int(fields.get("sample_id", ""))
-    except (TypeError, ValueError):
-        raise ValueError("sample_id must be numeric")
+    sample_id = positive_id(fields.get("sample_id"))
 
     test_type = require_text(fields, "test_type")
     timestamp = now_iso()

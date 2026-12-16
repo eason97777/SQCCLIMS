@@ -15,6 +15,11 @@ def get_summary():
                    (SELECT COUNT(*) FROM raw_data_files) + (SELECT COUNT(*) FROM characterization_files)
                       + (SELECT COUNT(*) FROM performance_dataset_files) AS original_count
         """).fetchone())
+        counts["last_report"] = row_dict(conn.execute("""
+            SELECT id, question, json_extract(result_json,'$.counts.candidates') AS candidates,
+                   json_extract(result_json,'$.counts.included') AS included,
+                   json_extract(request_json,'$.sample_ids[0]') AS sample_id
+            FROM research_reports ORDER BY id DESC LIMIT 1""").fetchone())
         sample_count = conn.execute("SELECT COUNT(*) AS count FROM samples").fetchone()["count"]
         data_count = conn.execute("SELECT COUNT(*) AS count FROM test_data").fetchone()["count"]
         result_count = conn.execute("SELECT COUNT(*) AS count FROM processing_results").fetchone()["count"]

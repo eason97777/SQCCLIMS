@@ -1,9 +1,8 @@
-import { Navigate, createBrowserRouter } from "react-router-dom";
+import { Navigate, createBrowserRouter, redirect } from "react-router-dom";
 import App from "../App";
 import { CharacterizationPage } from "../pages/CharacterizationPage";
 import { DashboardPage } from "../pages/DashboardPage";
 import { ProcessingPage } from "../pages/ProcessingPage";
-import { ProcessRecordPage } from "../pages/ProcessRecordPage";
 import { RawDataPage } from "../pages/RawDataPage";
 import { SampleMaintenancePage } from "../pages/SampleMaintenancePage";
 import { SamplesPage } from "../pages/SamplesPage";
@@ -17,6 +16,10 @@ export const router = createBrowserRouter([
       {
         index: true,
         element: <DashboardPage />,
+      },
+      {
+        path: "layouts",
+        lazy: async () => ({ Component: (await import("../pages/ResearchPage")).LayoutPage }),
       },
       {
         path: "research",
@@ -58,11 +61,15 @@ export const router = createBrowserRouter([
       },
       {
         path: "processing",
+        loader: ({ request }) => redirect("/analysis" + new URL(request.url).search),
+      },
+      {
+        path: "analysis",
         element: <ProcessingPage />,
       },
       {
         path: "process-records",
-        element: <ProcessRecordPage />,
+        lazy: async () => ({ Component: (await import("../pages/ProcessRecordPage")).ProcessRecordPage }),
       },
     ],
   },

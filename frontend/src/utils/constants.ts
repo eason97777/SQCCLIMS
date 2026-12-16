@@ -6,7 +6,8 @@ export const NAV_ITEMS = [
   { path: "/raw-data", label: "原始数据 / 制品" },
   { path: "/characterization", label: "表征数据中心" },
   { path: "/test-data", label: "测试结果" },
-  { path: "/processing", label: "数据分析" },
+  { path: "/layouts", label: "独立版图库" },
+  { path: "/analysis", label: "分析与可视化" },
 ] as const;
 
 export const VIEW_META: Record<string, { title: string; eyebrow: string }> = {
@@ -36,6 +37,8 @@ export const VIEW_META: Record<string, { title: string; eyebrow: string }> = {
   },
   "/data": { title: "测试结果", eyebrow: "Measurements" },
   "/performance": { title: "性能数据集", eyebrow: "Performance Datasets" },
+  "/layouts": { title: "独立版图库", eyebrow: "Layout library" },
+  "/analysis": { title: "分析与可视化", eyebrow: "Analysis" },
   "/processing": { title: "数据分析", eyebrow: "Analysis" },
 };
 

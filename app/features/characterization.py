@@ -7,7 +7,7 @@ from app.db import connect_db, db_session, record_deletion
 from app.features.samples import get_sample_row
 from app.deletion import clear_research_dependencies, remove_files, require_delete_checkpoint
 from app.storage import resolve_data_path, save_uploaded_file, storage_path_for
-from app.validation import now_iso, optional_text, row_dict, rows_dict, safe_path_part
+from app.validation import positive_id, now_iso, optional_text, row_dict, rows_dict, safe_path_part
 
 
 def get_characterization_files(query_params):
@@ -41,9 +41,9 @@ def get_characterization_files(query_params):
                 LEFT JOIN characterization_collections cc ON cc.id = cf.collection_id
                 {where_sql}
                 ORDER BY cf.created_at DESC, cf.id DESC
-                LIMIT 1000
+                LIMIT ?
                 """,
-                args,
+                [*args, -1 if sample_id else 1000],
             ).fetchall()
         )
 
@@ -60,10 +60,7 @@ def collection_storage_dir(sample, collection_id, collection_name):
     return config.UPLOAD_DIR / "characterization" / sample_part / collection_part
 
 def create_characterization_collection_record(conn, fields):
-    try:
-        sample_id = int(fields.get("sample_id", ""))
-    except (TypeError, ValueError):
-        raise ValueError("sample_id must be numeric")
+    sample_id = positive_id(fields.get("sample_id"))
 
     sample = get_sample_row(conn, sample_id)
     timestamp = now_iso()
@@ -109,10 +106,7 @@ def create_characterization_collection_record(conn, fields):
 def get_or_create_characterization_collection(conn, fields):
     collection_id = fields.get("collection_id")
     if collection_id not in ("", None):
-        try:
-            collection_id = int(collection_id)
-        except (TypeError, ValueError):
-            raise ValueError("collection_id must be numeric")
+        collection_id = positive_id(collection_id, "collection_id")
         row = conn.execute(
             "SELECT * FROM characterization_collections WHERE id = ?",
             (collection_id,),

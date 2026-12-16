@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiClient } from "../api/apiClient";
 import { downloadRawDataFile, getRawDataDetail } from "../api/rawDataApi";
@@ -169,20 +170,38 @@ function Sequence({ sampleId, operator, rows }: { rows: Measurement[] } & Props)
 }
 
 function MeasurementList({ data, sampleId, operator }: Props & { data: Measurements }) {
-  const [source, setSource] = useState("");
-  const [metric, setMetric] = useState("");
+  const [params, setParams] = useSearchParams();
+  const source = params.get("origin") || "";
+  const name = params.get("metric");
+  const batch = params.get("parsed_data_id");
+  const focus = params.get("parsed_record_id");
+  const start = params.get("since"), end = params.get("until");
+  function apply(values: Record<string,string>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, {replace:true});
+  }
   const [bin, setBin] = useState<number>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const { counts, items } = data;
   const groups = new Map(items.map(m => [metricKey(m), m]));
+  const metric = name ? JSON.stringify([name, params.get("unit") || ""]) : "";
   const group = groups.get(metric);
-  const rows = items.filter(m => (!source || source === m.source) && (!metric || metric === metricKey(m)));
+  const rows = items.filter(m => {
+    const measured = Date.parse(m.measured_at);
+    return (!source || source === m.source) && (!batch || String(m.parsed_data_id) === batch)
+      && (!name || (m.metric_name === name && (!params.has("unit") || m.unit === params.get("unit"))))
+      && (!start || measured >= Date.parse(start)) && (!end || measured < Date.parse(end));
+  });
   const bins = group ? binsFor(rows) : [];
   const largest = Math.max(1, ...bins.map(b => b.items.length));
   const selected = bin === undefined ? undefined : bins[bin];
   const displayed = selected?.items ?? rows;
-  const filters = {
+  const filters = { since:start, until:end, parsed_data_id:batch, parsed_record_id:focus,
     source: source || null, metric_name: group?.metric_name ?? null, unit: group?.unit ?? null,
     interval: selected && { min: selected.min, max: selected.max, include_max: selected.closed }
   };
@@ -201,10 +220,11 @@ function MeasurementList({ data, sampleId, operator }: Props & { data: Measureme
   return <>
     <p>全样品 {counts.total} 条 · 手录或导入 {counts.manual} · 解析 {counts.parsed} · 未知单位 {counts.unit_unknown}</p>
     <div className="mp-fields">
-      <label>记录来源<select value={source} onChange={e => { setSource(e.target.value); setBin(undefined); }}>
+      <label>记录来源<select value={source} onChange={e => { apply({origin:e.target.value}); setBin(undefined); }}>
         <option value="">全部来源</option><option value="manual">手录或导入</option><option value="parsed">解析</option>
       </select></label>
-      <label>指标与单位<select value={metric} onChange={e => { setMetric(e.target.value); setBin(undefined); }}>
+      <label>指标与单位<select value={metric} onChange={e => { const next = groups.get(e.target.value);
+        apply({metric: next?.metric_name ?? "",unit: next?.unit ?? "",parsed_record_id:"",parsed_data_id:""}); setBin(undefined); }}>
         <option value="">全部 · 选定一项查看分布</option>
         {[...groups].map(([key, row]) => <option key={key} value={key}>{row.metric_name} · {row.unit || "单位未知"}</option>)}
       </select></label>
@@ -225,14 +245,20 @@ function MeasurementList({ data, sampleId, operator }: Props & { data: Measureme
         {selected && <button type="button" className="ghost-button" onClick={() => setBin(undefined)}>取消区间 [{selected.min}, {selected.max}{selected.closed ? "]" : ")"}</button>}
       </div>
     </section>}
+    {batch && <section className="panel">
+      <h4>批次 #{batch} · 原始序号曲线</h4>
+      <ReadingCurve data={rows} focus={focus} select={id=>apply({parsed_record_id:String(id)})} />
+    </section>}
     {error && <p role="alert">{error}</p>}
     {!displayed.length ? <p>当前筛选无记录。</p> : <div className="table-wrap mp-table">
       <table><thead><tr><th>来源</th><th>指标</th><th>原值</th><th>实测时间</th><th>批次 / 解析版本</th><th>原始序号</th><th>原件</th></tr></thead>
-        <tbody>{displayed.map(row => <tr key={identity(row)}>
+        <tbody>{displayed.map(row => <tr key={identity(row)} className={row.source==="parsed" && String(row.source_row_id)===focus ? "selected-row" : ""}>
           <td>{sourceName[row.entry_source]} #{row.source_row_id}</td><td>{row.metric_name}</td>
           <td>{row.numeric_value} {row.unit || "单位未知"}</td><td>{row.measured_at || "待补"}</td>
           <td>{row.parsed_data_id ? `#${row.parsed_data_id} · ${row.parser_version || "版本待核对"}` : "—"}</td>
-          <td>{row.record_index ?? "—"}</td>
+          <td>{row.parsed_data_id ? <button className="ghost-button" onClick={()=>apply({
+            parsed_data_id:String(row.parsed_data_id), parsed_record_id:String(row.source_row_id),
+            metric:row.metric_name,unit:row.unit,origin:"parsed"})}>{row.record_index ?? "曲线"}</button> : "—"}</td>
           <td>{row.source === "manual" ? "无文件引用" : row.input_file_id
             ? <button type="button" className="ghost-button" disabled={pending} onClick={() => void download(row)}>下载 #{row.input_file_id}</button>
             : "来源待核验"}</td>
@@ -270,4 +296,26 @@ function SampleMeasurements({ sampleId, operator }: Props) {
 
 export function MeasurementPanel(props: Props) {
   return <SampleMeasurements key={props.sampleId} {...props} />;
+}
+
+function ReadingCurve({data,focus,select}:{data:Measurement[]; focus:string|null; select:(id:number)=>void}) {
+  const rows = data.filter(r=>r.record_index != null).sort((a,b)=>Number(a.record_index)-Number(b.record_index));
+  if (!rows.length || new Set(rows.map(metricKey)).size!==1) return <p>请选择单一指标与单位，且需有原始序号。</p>;
+  const low = rows.reduce((v,r)=>Math.min(v,r.numeric_value),Infinity);
+  const high = rows.reduce((v,r)=>Math.max(v,r.numeric_value),-Infinity);
+  const x = (r:Measurement)=>20+760*(Number(r.record_index)-Number(rows[0].record_index)) /
+    (Number(rows[rows.length-1].record_index)-Number(rows[0].record_index) || 1);
+  const y = (r:Measurement)=>150-130*(r.numeric_value-low)/(high-low || 1);
+  const point = rows.find(r=>String(r.source_row_id)===focus);
+  return <>
+    <p>{rows[0].metric_name} · {low} 到 {high} {rows[0].unit || "单位未知"} · 仅连接相邻序号，缺值留空</p>
+    <svg viewBox="0 0 800 172" width="100%" aria-label="按原始序号绘制的测量值">
+      {rows.map((r,i)=> <g key={r.source_row_id}>
+        {i>0 && Number(r.record_index)===Number(rows[i-1].record_index)+1 && <line x1={x(rows[i-1])} y1={y(rows[i-1])} x2={x(r)} y2={y(r)} stroke="#70b6ac"/>}
+        <circle cx={x(r)} cy={y(r)} r={r===point?6:3} fill={r===point?"#ae4a0b":"#0f766e"}
+          style={{cursor:"pointer"}} onClick={()=>select(r.source_row_id)}><title>{r.record_index} · {r.numeric_value}</title></circle>
+      </g>)}
+    </svg>
+    {point && <strong>序号 {point.record_index} · 数值 {point.numeric_value} · 原件 #{point.input_file_id || "待核实"}</strong>}
+  </>;
 }

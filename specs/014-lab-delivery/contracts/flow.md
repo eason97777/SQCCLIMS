@@ -1,0 +1,10 @@
+# Flow v1
+
+GET /api/sample-flow?sample_id=N 调 mes.get_sample_flow(query)。返回 {route: MesSampleRoute|null,revision: string,methods: Method[],revisions: [{id,operator,reason,created_at,snapshot:object}]}。revision 为不透明乐观锁。steps 含 id、step_name、layer_name、instruction、status、method_id、chip_id、form_kind、parameters 对象、performed_at、record（null 或含 id,status,details 对象等的记录）。旧标准工步归为 standard。methods 为 research_methods 所有版本，id,name,instruction,revision,parameters。标准库由前端 PROCESS_STAGES 提供，非固定顺序。
+POST /api/sample-flow 调 mes.save_sample_flow(payload) 传 {sample_id,expected_revision,operator,reason,steps}，返回同 GET。仅传尚未完成的有序列表，存量步骤 {id} 表示保留并排序，未列出的未完成步变为 removed，历史仍保留且不推进；不得删除/移动已草稿的当前步。新增 {step_name,layer_name,instruction,form_kind:'standard'|'custom',parameters:{参数名:{value:string|number, unit:string}},method_id?:number,chip_id?:number}。允许重复。提交草稿和执行复用 POST/PUT /api/process-records，stage=step_name，layer_name，sample_id，sample_step_id，status，details，自定义 details.parameters 同上述形状，顶层 operator 和 performed_at（带时区或空）。旧调用兼容。携带 flow_revision 时要求未过期，但完全相同重试仍幂等。跳过复用原 advance。模板创建使用现有 MES API。保存入库使用 POST /api/research-history action=method 和 expected_revision，独立于 Flow，不丢编辑草稿。
+
+补项。chip_ids 允许同一样品下多颗 Chip，单颗保留 chip_id。GET /research-history 支持 sample_step_id 反查后续轮次。GET /layout-library 返回布局数组，POST 同一路由保存独立版图；通过 /spatial action=map 的 library_id 显式应用。POST /chips/{id}/results 传 sample_id、operator、source=manual 或 parsed、source_row_id、run_uid、channel、device_id、channel_ref、condition_key、conditions 对象、tested_at 和 unit_ref 等，数值与指标由后端取用。CSV 带器件需 channel_ref。报告允许 require_position、独立 inline_metric/inline_unit、offline_metric/offline_unit、scopes，跨图点击同分组复核。
+
+GET /research-history 带 relations、metrics。POST 同一入口 action=relation，以 sample_id、related_id、relation、state、expected_revision、reason、operator 追加一对实物的关联或撤销。action=metric 带 name、unit、definition、reason、operator、expected_revision。报告可指定 metric_definition_id，必须与当前值同名同单位，不自动套用最新版本。
+
+POST /chips/{id}/results 支持对已失效解析行重新绑定。必须是同一文件和序号、同一业务键，传 expected_parsed_record_id 和 reason，保留历史快照，冲突 409。新增录入和比较严格要求正整数实物 ID，拒绝布尔、浮点和溢出值。

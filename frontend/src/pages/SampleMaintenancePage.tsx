@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { MesFlowArchivePanel } from "../components/samples/MesFlowArchivePanel";
 import { SampleForm } from "../components/samples/SampleForm";
 import { SampleMaintenancePanel } from "../components/samples/SampleMaintenancePanel";
@@ -27,8 +27,10 @@ export function SampleMaintenancePage() {
     updateSample,
     deleteSample,
   } = useSamplesStore();
-  const [editingSample, setEditingSample] = useState<Sample | null>(null);
-  const [hasAutoSelectedSample, setHasAutoSelectedSample] = useState(false);
+  // Undefined means the initial selection. Null is an explicitly cleared form.
+  const [selectedId, setSelectedId] = useState<number | null>();
+  const selectionVersion = useRef(0);
+  const previewVersion = useRef(0);
   const [sampleDraft, setSampleDraft] = useState<SamplePayload | null>(null);
   const [localError, setLocalError] = useState("");
   const [pendingDelete, setPendingDelete] = useState<Sample | null>(null);
@@ -44,52 +46,58 @@ export function SampleMaintenancePage() {
 
   const pageError = useMemo(() => localError || error, [error, localError]);
   const sortedSamples = useMemo(() => sortSamplesByBusinessRule(samples), [samples]);
-  const mesTargetSample = useMemo<Partial<Sample> | null>(() => {
-    if (sampleDraft) {
-      return {
-        ...(editingSample ?? {}),
-        ...sampleDraft,
-      };
-    }
-    return editingSample ?? sortedSamples[0] ?? null;
-  }, [editingSample, sampleDraft, sortedSamples]);
+  const editingSample = selectedId === undefined
+    ? sortedSamples[0] ?? null
+    : samples.find(item => item.id === selectedId) ?? null;
+  const onDraftChange = useCallback((draft: SamplePayload) => {
+    setSampleDraft(getSampleProjectCode(draft) ? draft : null);
+  }, []);
 
-  useEffect(() => {
-    if (!hasAutoSelectedSample && !editingSample && sortedSamples.length > 0) {
-      setEditingSample(sortedSamples[0]);
-      setHasAutoSelectedSample(true);
-    }
-  }, [editingSample, hasAutoSelectedSample, sortedSamples]);
+  function selectSample(sample: Sample | null) {
+    selectionVersion.current++;
+    setSampleDraft(null);
+    setSelectedId(sample?.id ?? null);
+    setLocalError("");
+  }
 
   async function handleSubmit(payload: SamplePayload) {
     setLocalError("");
 
+    const version = selectionVersion.current;
     try {
-      if (editingSample) {
-        await updateSample(editingSample.id, payload);
-      } else {
-        await createSample(payload);
-      }
-      setEditingSample(null);
+      const saved = editingSample
+        ? await updateSample(editingSample.id, payload)
+        : await createSample(payload);
+      if (version === selectionVersion.current) selectSample(saved);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "保存样品失败");
+      if (version === selectionVersion.current) {
+        setLocalError(err instanceof Error ? err.message : "保存样品失败");
+      }
     }
   }
 
   function requestDelete(sample: Sample) {
+    const version = ++previewVersion.current;
     setPendingDelete(sample);
     setPreview(null);
     setPreviewError("");
     setPreviewLoading(true);
     getSampleDeletePreview(sample.id)
-      .then((result) => setPreview(result))
-      .catch((err) =>
-        setPreviewError(err instanceof Error ? err.message : "获取删除影响范围失败"),
-      )
-      .finally(() => setPreviewLoading(false));
+      .then((result) => {
+        if (version === previewVersion.current) setPreview(result);
+      })
+      .catch((err) => {
+        if (version === previewVersion.current) {
+          setPreviewError(err instanceof Error ? err.message : "获取删除影响范围失败");
+        }
+      })
+      .finally(() => {
+        if (version === previewVersion.current) setPreviewLoading(false);
+      });
   }
 
   function cancelDelete() {
+    previewVersion.current++;
     setPendingDelete(null);
     setPreview(null);
     setPreviewError("");
@@ -97,16 +105,16 @@ export function SampleMaintenancePage() {
   }
 
   async function confirmDelete() {
-    if (!pendingDelete) {
+    if (!pendingDelete || !preview) {
       return;
     }
     const sample = pendingDelete;
     setLocalError("");
     setDeleting(true);
     try {
-      await deleteSample(sample.id, preview?.impact_digest ?? "");
+      await deleteSample(sample.id, preview.impact_digest);
       if (editingSample?.id === sample.id) {
-        setEditingSample(null);
+        selectSample(null);
       }
       cancelDelete();
     } catch (err) {
@@ -168,8 +176,8 @@ export function SampleMaintenancePage() {
             <SampleTable
               samples={sortedSamples}
               selectedSampleId={editingSample?.id ?? null}
-              onSelect={setEditingSample}
-              onEdit={setEditingSample}
+              onSelect={selectSample}
+              onEdit={selectSample}
               onDelete={(sample) => requestDelete(sample)}
             />
           )}
@@ -182,14 +190,14 @@ export function SampleMaintenancePage() {
             maintenanceOptions={maintenanceOptions}
             samples={samples}
             submitting={saving}
-            onDraftChange={(draft) => setSampleDraft(getSampleProjectCode(draft) ? draft : null)}
+            onDraftChange={editingSample ? undefined : onDraftChange}
             onSubmit={handleSubmit}
-            onCancel={() => setEditingSample(null)}
+            onCancel={() => selectSample(null)}
           />
         </section>
       </div>
 
-      <MesFlowArchivePanel sample={mesTargetSample} samples={samples} />
+      <MesFlowArchivePanel sample={editingSample ?? sampleDraft} samples={samples} />
 
       <DeleteConfirmDialog
         open={pendingDelete !== null}

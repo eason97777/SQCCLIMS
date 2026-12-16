@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getParsedDataRecords } from "../../api/rawDataApi";
-import type { ParsedDataRecord, ParsedRecordItem } from "../../types/rawData";
+import type { ParsedDataRecord, ParsedRecordItem, ParsedRecordsResponse } from "../../types/rawData";
 
 type ParsedDataRecordsTableProps = {
   parsedData: ParsedDataRecord | null;
@@ -59,73 +59,43 @@ function columnClassName(key: keyof ParsedRecordItem) {
 
 export function ParsedDataRecordsTable({ parsedData }: ParsedDataRecordsTableProps) {
   const [pageSize, setPageSize] = useState(100);
+  return <RecordsForBatch key={parsedData?.id} parsedData={parsedData} pageSize={pageSize} setPageSize={setPageSize} />;
+}
+
+function RecordsForBatch({ parsedData, pageSize, setPageSize }: ParsedDataRecordsTableProps & {
+  pageSize: number;
+  setPageSize: (size: number) => void;
+}) {
   const [currentPage, setCurrentPage] = useState(1);
-  const [records, setRecords] = useState<ParsedRecordItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
   const [filters, setFilters] = useState<Record<CdSemFilterKey, string>>(emptyFilters);
   const [q, setQ] = useState("");
-  const columns = parsedData ? RECORD_COLUMNS[parsedData.data_type] || RECORD_COLUMNS.cd_sem : RECORD_COLUMNS.cd_sem;
+  const batchId = parsedData?.id;
+  const request = useMemo(() => ({
+    page: currentPage,
+    page_size: pageSize,
+    ...filters,
+    q,
+  }), [currentPage, pageSize, filters, q]);
+  const [result, setResult] = useState<{ request: typeof request; response?: ParsedRecordsResponse; error?: string }>();
+  const current = result?.request === request ? result : undefined;
+  const records = current?.response?.items ?? [];
+  const total = current?.response?.total ?? 0;
+  const totalPages = Math.max(1, result?.response?.total_pages ?? 1);
+  const isLoading = !current;
+  const errorMessage = current?.error;
 
   useEffect(() => {
-    setCurrentPage(1);
-    setRecords([]);
-    setTotal(0);
-    setTotalPages(1);
-    setErrorMessage("");
-    setFilters(emptyFilters());
-    setQ("");
-  }, [parsedData?.id]);
-
-  useEffect(() => {
-    if (!parsedData) {
-      return;
-    }
-
-    const abortToken = { cancelled: false };
-    setIsLoading(true);
-    setErrorMessage("");
-
-    getParsedDataRecords(parsedData.id, {
-      page: currentPage,
-      page_size: pageSize,
-      row_group: filters.row_group || undefined,
-      side: filters.side || undefined,
-      direction: filters.direction || undefined,
-      dose: filters.dose || undefined,
-      location: filters.location || undefined,
-      die_id: filters.die_id || undefined,
-      q: q || undefined,
-    })
-      .then((response) => {
-        if (abortToken.cancelled) {
-          return;
-        }
-        setRecords(response.items);
-        setTotal(response.total);
-        setTotalPages(Math.max(1, response.total_pages || 1));
+    if (!batchId) return;
+    let active = true;
+    getParsedDataRecords(batchId, request)
+      .then(response => {
+        if (active) setResult({ request, response });
       })
       .catch((error: unknown) => {
-        if (abortToken.cancelled) {
-          return;
-        }
-        setRecords([]);
-        setTotal(0);
-        setTotalPages(1);
-        setErrorMessage(error instanceof Error ? error.message : "records load failed");
-      })
-      .finally(() => {
-        if (!abortToken.cancelled) {
-          setIsLoading(false);
-        }
+        if (active) setResult({ request, error: error instanceof Error ? error.message : "records load failed" });
       });
-
-    return () => {
-      abortToken.cancelled = true;
-    };
-  }, [currentPage, filters, pageSize, parsedData, q]);
+    return () => { active = false; };
+  }, [batchId, request]);
 
   function updatePage(nextPage: number) {
     setCurrentPage(Math.min(Math.max(nextPage, 1), totalPages));
@@ -149,6 +119,8 @@ export function ParsedDataRecordsTable({ parsedData }: ParsedDataRecordsTablePro
       </section>
     );
   }
+
+  const columns = RECORD_COLUMNS[parsedData.data_type] || RECORD_COLUMNS.cd_sem;
 
   return (
     <section className="raw-parsed-section raw-parsed-records-section">

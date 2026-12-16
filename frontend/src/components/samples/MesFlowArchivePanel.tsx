@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
 import {
   advanceMesSampleRoute,
   createMesRouteLayer,
@@ -7,10 +8,9 @@ import {
   createMesSampleRoute,
   deleteMesRouteStep,
   getMesRouteTemplateByProject,
-  getSampleMesRoute,
   updateMesRouteStep,
 } from "../../api/mesApi";
-import { ApiError } from "../../api/apiClient";
+import { apiClient, ApiError } from "../../api/apiClient";
 import type { MesRouteLayer, MesRouteTemplate, MesSampleRoute } from "../../types/mes";
 import type { Sample } from "../../types/sample";
 import { PROCESS_STAGES } from "../../utils/processStages";
@@ -20,15 +20,6 @@ import { SelectCombobox } from "./SelectCombobox";
 type MesFlowArchivePanelProps = {
   sample: Partial<Sample> | null;
   samples?: Sample[];
-};
-
-type DisplayStep = {
-  layerName: string;
-  stepName: string;
-  stepType: string;
-  status: string;
-  nextLayerName: string;
-  debugStatus: string;
 };
 
 type MapNode = {
@@ -104,13 +95,26 @@ function mapNodeStatusClass(status: string) {
   return "pending";
 }
 
-export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePanelProps) {
+export function MesFlowArchivePanel(props: MesFlowArchivePanelProps) {
+  const [revision, setRevision] = useState(0);
+  const project = props.sample ? getSampleProjectCode(props.sample) : "";
+  return <Archive key={JSON.stringify([props.sample?.id, project, revision])}
+    {...props} projectCode={project} refresh={() => setRevision(v => v + 1)} />;
+}
+
+function Archive({ sample, samples = [], projectCode, refresh }: MesFlowArchivePanelProps & {
+  projectCode: string;
+  refresh: () => void;
+}) {
+  const sampleId = sample?.id;
+  const [loading, setLoading] = useState(Boolean(projectCode));
+  const [failed, setFailed] = useState(false);
+  const [sampleSearch, setSampleSearch] = useState("");
   const [template, setTemplate] = useState<MesRouteTemplate | null>(null);
+  const [flowRevision, setFlowRevision] = useState("");
   const [sampleRoute, setSampleRoute] = useState<MesSampleRoute | null>(null);
   const [isLayerDrawerOpen, setIsLayerDrawerOpen] = useState(false);
-  const [drawerMode, setDrawerMode] = useState<"layers" | "template">("layers");
-  const [selectedLayerId, setSelectedLayerId] = useState<number | null>(null);
-  const [hasManualLayerSelection, setHasManualLayerSelection] = useState(false);
+  const [selectedNode, setSelectedNode] = useState<number | null>(null);
   const [selectedDrawerLayerId, setSelectedDrawerLayerId] = useState<number | null>(null);
   const [editingInstructions, setEditingInstructions] = useState<Record<number, string>>({});
   const [newLayerName, setNewLayerName] = useState("");
@@ -122,105 +126,27 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
   const [savingStepId, setSavingStepId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
 
-  const projectCode = sample ? getSampleProjectCode(sample) : "";
-  const currentStep = useMemo(() => routeCurrentStep(sampleRoute), [sampleRoute]);
-  const activeTemplateLayer = useMemo(
-    () => selectedLayerFromTemplate(template, currentStep?.layer_name),
-    [currentStep?.layer_name, template],
-  );
-  const selectedLayer = useMemo(
-    () => {
-      if (!template?.layers.length) {
-        return null;
-      }
-      return (
-        (hasManualLayerSelection
-          ? template.layers.find((layer) => layer.id === selectedLayerId)
-          : null) ??
-        activeTemplateLayer ??
-        template.layers[0]
-      );
-    },
-    [activeTemplateLayer, hasManualLayerSelection, selectedLayerId, template],
-  );
-  const selectedLayerSampleSteps = useMemo(
-    () => (sampleRoute?.steps ?? []).filter((step) => step.layer_name === selectedLayer?.layer_name),
-    [sampleRoute?.steps, selectedLayer?.layer_name],
-  );
-  const displayStep = useMemo<DisplayStep>(() => {
-    if (!selectedLayer) {
-      return {
-        layerName: "-",
-        stepName: "当前图层暂无工步记录。",
-        stepType: "",
-        status: "empty",
-        nextLayerName: "-",
-        debugStatus: "empty",
-      };
-    }
-
-    const activeStep = selectedLayerSampleSteps.find((step) => step.status === "active");
-    const pendingStep = selectedLayerSampleSteps.find((step) => step.status === "pending");
-    const fallbackTemplateStep = selectedLayer.steps[0];
-    const chosenStep = activeStep ?? pendingStep;
-    const allCompleted =
-      selectedLayerSampleSteps.length > 0 &&
-      selectedLayerSampleSteps.every((step) => step.status === "completed" || step.status === "skipped");
-    const nextLayer =
-      template?.layers.find((layer) => layer.sequence_no > selectedLayer.sequence_no)?.layer_name ?? "-";
-
-    if (chosenStep) {
-      return {
-        layerName: chosenStep.layer_name,
-        stepName: `第 ${chosenStep.step_sequence_no} 步 · ${chosenStep.step_name}`,
-        stepType: chosenStep.step_name,
-        status: chosenStep.status,
-        nextLayerName: nextLayer,
-        debugStatus: chosenStep.status,
-      };
-    }
-
-    if (allCompleted) {
-      return {
-        layerName: selectedLayer.layer_name,
-        stepName: selectedLayer.steps.at(-1)?.step_name ?? "已完成",
-        stepType: selectedLayer.steps.at(-1)?.step_name ?? "",
-        status: "completed",
-        nextLayerName: nextLayer,
-        debugStatus: "completed",
-      };
-    }
-
-    if (fallbackTemplateStep) {
-      return {
-        layerName: selectedLayer.layer_name,
-        stepName: fallbackTemplateStep.step_name,
-        stepType: fallbackTemplateStep.step_name,
-        status: "pending",
-        nextLayerName: nextLayer,
-        debugStatus: "template_pending",
-      };
-    }
-
-    return {
-      layerName: selectedLayer.layer_name,
-      stepName: "当前图层暂无工步记录。",
-      stepType: "",
-      status: "empty",
-      nextLayerName: nextLayer,
-      debugStatus: "empty",
-    };
-  }, [selectedLayer, selectedLayerSampleSteps, template?.layers]);
-  const selectedDrawerLayer = useMemo(() => {
-    if (!template?.layers.length) {
-      return null;
-    }
-    return (
-      template.layers.find((layer) => layer.id === selectedDrawerLayerId) ??
-      selectedLayer ??
-      template.layers[0]
-    );
-  }, [selectedDrawerLayerId, selectedLayer, template]);
+  const currentStep = routeCurrentStep(sampleRoute);
+  const steps = sampleRoute?.steps ?? [];
+  const focus = steps.find(s => s.id === selectedNode) ?? currentStep ?? steps.at(-1);
+  const selectedLayer = (!sampleRoute && template?.layers.find(layer => layer.id === selectedNode))
+    || selectedLayerFromTemplate(template, focus?.layer_name);
+  const selectedDrawerLayer = template?.layers.find(layer => layer.id === selectedDrawerLayerId) ?? selectedLayer;
+  const displayStep = focus ? {
+    layerName: focus.layer_name,
+    stepName: focus.step_name,
+    status: focus.status,
+    nextLayerName: steps[steps.indexOf(focus) + 1]?.step_name ?? "-",
+  } : {
+    layerName: selectedLayer?.layer_name ?? "-",
+    stepName: selectedLayer?.steps[0]?.step_name ?? "当前图层暂无工步记录。",
+    status: selectedLayer?.steps.length ? "pending" : "empty",
+    nextLayerName: selectedLayer
+      ? template?.layers.find(layer => layer.sequence_no > selectedLayer.sequence_no)?.layer_name ?? "-"
+      : "-",
+  };
+  const projectSamples = samples.filter(item =>
+    getSampleProjectCode(item) === projectCode && item.sample_uid.toLowerCase().includes(sampleSearch.trim().toLowerCase()));
   const layerNameCandidates = useMemo(() => {
     const keyword = newLayerName.trim().toLowerCase();
     const names = Array.from(new Set((template?.layers ?? []).map((layer) => layer.layer_name).filter(Boolean)));
@@ -230,107 +156,55 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     return matched.slice(0, 5);
   }, [newLayerName, template?.layers]);
 
-  const mapNodes = useMemo<MapNode[]>(() => {
-    const routeSteps = sampleRoute?.steps ?? [];
-    return (template?.layers ?? []).map((layer) => {
-      const layerSteps = routeSteps.filter((step) => step.layer_name === layer.layer_name);
-      const activeStep = layerSteps.find((step) => step.status === "active");
-      const pendingStep = layerSteps.find((step) => step.status === "pending");
-      const completedOrSkipped =
-        layerSteps.length > 0 &&
-        layerSteps.every((step) => step.status === "completed" || step.status === "skipped");
-      const skipped = layerSteps.length > 0 && layerSteps.every((step) => step.status === "skipped");
-      const templateStep = layer.steps[0];
-      const status = activeStep
-        ? "active"
-        : completedOrSkipped
-          ? skipped
-            ? "skipped"
-            : "completed"
-          : pendingStep
-            ? "pending"
-            : "pending";
-
-      return {
-        id: layer.id,
-        sequence: layer.sequence_no,
-        layerName: layer.layer_name,
-        stepName: activeStep?.step_name ?? pendingStep?.step_name ?? templateStep?.step_name ?? layer.layer_name,
-        status,
-        isSelected: layer.id === selectedLayer?.id,
-        isCurrent: layer.layer_name === currentStep?.layer_name,
-      };
-    });
-  }, [currentStep?.layer_name, sampleRoute?.steps, selectedLayer?.id, template?.layers]);
-  const completedNodeCount = useMemo(
-    () => mapNodes.filter((node) => node.status === "completed").length,
-    [mapNodes],
-  );
+  const mapNodes: MapNode[] = sampleRoute
+    ? steps.map((step, index) => ({
+        id: step.id, sequence: index + 1, layerName: step.layer_name, stepName: step.step_name,
+        status: step.status, isSelected: step.id === focus?.id, isCurrent: step.status === "active",
+      }))
+    : (template?.layers ?? []).map(layer => ({
+        id: layer.id, sequence: layer.sequence_no, layerName: layer.layer_name,
+        stepName: layer.steps[0]?.step_name ?? layer.layer_name, status: "pending",
+        isSelected: layer.id === selectedLayer?.id, isCurrent: false,
+      }));
+  const completedNodeCount = mapNodes.filter(node => node.status === "completed").length;
   const flowProgressText = mapNodes.length
     ? `${completedNodeCount} / ${mapNodes.length} (${Math.round((completedNodeCount / mapNodes.length) * 100)}%)`
     : "-";
-  const currentOperator = currentStep?.operator || sample?.owner || "-";
-  const currentStartedAt = currentStep?.started_at
-    ? currentStep.started_at.replace("T", " ").slice(0, 19)
-    : "-";
-
-  const loadMesFlow = useCallback(async () => {
-    setMessage("");
-    setTemplate(null);
-    setSampleRoute(null);
-
-    if (!projectCode) {
-      return;
-    }
-
-    try {
-      try {
-        const nextTemplate = await getMesRouteTemplateByProject(projectCode);
-        setTemplate(nextTemplate);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) {
-          setMessage(`项目 ${projectCode} 还没有 MES 流程模板，可先创建模板后维护图层和工段。`);
-        } else {
-          throw err;
-        }
-      }
-
-      if (sample?.id) {
-        try {
-          const route = await getSampleMesRoute(sample.id);
-          setSampleRoute(route);
-        } catch (err) {
-          if (!(err instanceof ApiError && err.status === 404)) {
-            throw err;
-          }
-        }
-      }
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : "加载 MES 流程模板失败");
-    }
-  }, [projectCode, sample?.id]);
+  const writingTemplate = saving || savingStepId !== null;
+  const currentOperator = focus?.operator || sample?.owner || "-";
+  const currentStartedAt = focus?.started_at?.replace("T", " ").slice(0, 19) ?? "-";
 
   useEffect(() => {
-    void loadMesFlow();
-  }, [loadMesFlow]);
-
-  useEffect(() => {
-    if (!template) {
-      setEditingInstructions({});
-      setSelectedDrawerLayerId(null);
-      setSelectedLayerId(null);
-      setHasManualLayerSelection(false);
-      return;
-    }
-
-    const nextInstructions: Record<number, string> = {};
-    for (const layer of template.layers) {
-      for (const step of layer.steps) {
-        nextInstructions[step.id] = step.default_instruction;
+    if (!projectCode) return;
+    let active = true;
+    const optional = (err: unknown) => {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    };
+    // Load the two snapshots together so an early template response never enables
+    // route creation before the sample's actual route is known.
+    Promise.all([
+      getMesRouteTemplateByProject(projectCode).catch(optional),
+      sampleId ? apiClient.get<{route: MesSampleRoute | null; revision:string}>("/api/sample-flow",{sample_id:sampleId}) : null,
+    ]).then(([nextTemplate, flow]) => {
+      if (!active) return;
+      const route = flow?.route ?? null;
+      setFlowRevision(flow?.revision ?? "");
+      if ((route && route.sample_id !== sampleId) || (nextTemplate && nextTemplate.project_code !== projectCode)) {
+        throw new Error("流程归属与当前样品或项目不一致，请刷新。");
       }
-    }
-    setEditingInstructions(nextInstructions);
-  }, [template]);
+      setTemplate(nextTemplate);
+      setSampleRoute(route);
+      if (!nextTemplate && !route) setMessage(`项目 ${projectCode} 尚无模板，可新建模板或直接编辑样品 Flow。`);
+    }).catch(err => {
+      if (!active) return;
+      setFailed(true);
+      setMessage(err instanceof Error ? err.message : "加载流程失败");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [sampleId, projectCode]);
 
   useEffect(() => {
     function handlePointerDown(event: PointerEvent) {
@@ -343,32 +217,6 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     window.addEventListener("pointerdown", handlePointerDown);
     return () => window.removeEventListener("pointerdown", handlePointerDown);
   }, []);
-
-  useEffect(() => {
-    if (!template?.layers.length) {
-      return;
-    }
-    const hasSelectedLayer = template.layers.some((layer) => layer.id === selectedLayerId);
-    if (!hasSelectedLayer) {
-      setSelectedLayerId(activeTemplateLayer?.id ?? template.layers[0].id);
-      setHasManualLayerSelection(false);
-    }
-  }, [activeTemplateLayer?.id, selectedLayerId, template]);
-
-  useEffect(() => {
-    setHasManualLayerSelection(false);
-    setSelectedLayerId(activeTemplateLayer?.id ?? template?.layers[0]?.id ?? null);
-  }, [activeTemplateLayer?.id, sampleRoute?.id, template?.id]);
-
-  useEffect(() => {
-    if (!template?.layers.length) {
-      return;
-    }
-    const hasSelectedLayer = template.layers.some((layer) => layer.id === selectedDrawerLayerId);
-    if (!hasSelectedLayer) {
-      setSelectedDrawerLayerId(selectedLayer?.id ?? template.layers[0].id);
-    }
-  }, [selectedDrawerLayerId, selectedLayer?.id, template]);
 
   async function handleCreateRoute() {
     if (!sample?.id) {
@@ -383,12 +231,11 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     setSaving(true);
     setMessage("");
     try {
-      const route = await createMesSampleRoute({
+      await createMesSampleRoute({
         sample_id: sample.id,
         route_template_id: template.id,
       });
-      setSampleRoute(route);
-      setMessage("样品流程实例已建立。");
+      refresh();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "建立样品流程失败");
     } finally {
@@ -413,7 +260,6 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
         description: `Default route template for ${projectCode}.`,
       });
       setTemplate(nextTemplate);
-      setDrawerMode("template");
       setIsLayerDrawerOpen(true);
       setMessage(`项目 ${projectCode} 的 MES 模板已创建，请继续新增图层和工段。`);
     } catch (err) {
@@ -435,7 +281,6 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     try {
       const nextTemplate = await createMesRouteLayer(template.id, {
         layer_name: layerName,
-        sequence_no: template.layers.length + 1,
       });
       setTemplate(nextTemplate);
       const createdLayer = nextTemplate.layers.find((layer) => layer.layer_name === layerName);
@@ -462,7 +307,6 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
       const nextTemplate = await createMesRouteStep(selectedDrawerLayer.id, {
         step_name: stepName,
         step_type: "process_step",
-        sequence_no: selectedDrawerLayer.steps.length + 1,
         default_instruction: newStepInstruction.trim(),
       });
       setTemplate(nextTemplate);
@@ -479,10 +323,10 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
   }
 
   const canSkip = currentStep && sampleRoute?.sample_id === sample?.id &&
-    currentStep.status === "active" && currentStep.layer_name === selectedLayer?.layer_name;
+    currentStep.status === "active" && currentStep.id === focus?.id;
 
-  async function handleSkipRoute() {
-    if (!sampleRoute || !canSkip) {
+  async function handleSkipRoute(operator: string, note: string) {
+    if (!sampleRoute || !canSkip || failed) {
       setMessage("当前没有可流转的 active 工步。");
       return;
     }
@@ -490,21 +334,14 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     setAdvancing(true);
     setMessage("");
     try {
-      const route = await advanceMesSampleRoute(sampleRoute.id, {
-        action: "skip",
+      await advanceMesSampleRoute(sampleRoute.id, {
+        action: "skip", operator, note, flow_revision:flowRevision,
         expected_sample_step_id: currentStep.id,
       });
-      setSampleRoute(route);
-      setMessage("当前工步已跳过，流程已推进。");
+      refresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        try {
-          setSampleRoute(await getSampleMesRoute(sampleRoute.sample_id));
-          setMessage("工步已变更，未执行跳过。请核对刷新后的流程。");
-        } catch {
-          setSampleRoute(null);
-          setMessage("工步已变更，未执行跳过。流程刷新失败，请重新加载。");
-        }
+        setMessage(err.message + "，未跳过，请刷新后重试。");
       } else {
         setMessage(err instanceof Error ? err.message : "流程推进失败");
       }
@@ -530,7 +367,6 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
   }
 
   function openTemplateDrawer() {
-    setDrawerMode("template");
     setSelectedDrawerLayerId(selectedLayer?.id ?? template?.layers[0]?.id ?? null);
     setIsLayerDrawerOpen(true);
   }
@@ -541,7 +377,10 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
     )) {
       return;
     }
-    void handleSkipRoute();
+    const operator = window.prompt("请输入跳过工步的操作人", sample?.owner ?? "")?.trim();
+    if (!operator) return;
+    const note = window.prompt("请填写跳过原因")?.trim();
+    if (note) void handleSkipRoute(operator, note);
   }
 
   async function handleDeleteStep(stepId: number, stepName: string) {
@@ -569,20 +408,21 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
           <div>
             <h3>流程实例（工艺地图模式）</h3>
             <p className="subtle-text">
-              按项目编号套用流程模板，自动生成样品的 MES 流程实例。
+              在工艺记录中编辑当前样品的实际路线。项目模板供新路线选用。
             </p>
           </div>
           <div className="mes-flow-actions">
-            <button className="mes-template-text-button" type="button" disabled={!template} onClick={openTemplateDrawer}>
+            {sample?.id && <Link to={`/process-records?sample_id=${sample.id}`}>编辑样品 Flow</Link>}
+            <button className="mes-template-text-button" type="button" disabled={!template || saving || advancing} onClick={openTemplateDrawer}>
               维护模板
             </button>
-            {!template && projectCode ? (
+            {!loading && !failed && !template && projectCode ? (
               <button className="ghost-button" type="button" disabled={saving} onClick={handleCreateTemplate}>
                 创建模板
               </button>
             ) : null}
-            <button className="mes-sync-template-button" type="button" disabled={saving || !sample || (!template && !projectCode)} onClick={sampleRoute ? loadMesFlow : handleCreateRoute}>
-              {sampleRoute ? "同步流程模板" : saving ? "生成中..." : "保存并生成流程实例"}
+            <button className="mes-sync-template-button" type="button" disabled={loading || writingTemplate || advancing || (!failed && (!sampleId || (!sampleRoute && !template)))} onClick={failed || sampleRoute ? refresh : handleCreateRoute}>
+              {loading ? "加载中…" : failed ? "重试" : sampleRoute ? "刷新样品路线" : saving ? "生成中..." : "保存并生成流程实例"}
             </button>
           </div>
         </div>
@@ -593,7 +433,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
               ["项目编号", projectCode || "-"],
               ["模板版本", template?.version ?? "-"],
               ["生成状态", sampleRoute ? "已生成" : "未生成"],
-              ["当前层", activeTemplateLayer?.layer_name ?? selectedLayer?.layer_name ?? "-"],
+              ["当前层", sampleRoute ? currentStep?.layer_name ?? "-" : selectedLayer?.layer_name ?? "-"],
               ["当前工步", currentStep?.step_name ?? "-"],
               ["流程进度", flowProgressText],
             ].map(([label, value]) => (
@@ -632,14 +472,11 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                         type="button"
                         role="tab"
                         aria-selected={node.isSelected}
-                        onClick={() => {
-                          setSelectedLayerId(node.id);
-                          setHasManualLayerSelection(true);
-                        }}
+                        onClick={() => setSelectedNode(node.id)}
                       >
                         <span>{String(node.sequence).padStart(2, "0")}</span>
-                        <strong>{node.layerName}</strong>
-                        <small>{statusLabel(node.status)}</small>
+                        <strong>{sampleRoute ? node.stepName : node.layerName}</strong>
+                        <small>{sampleRoute && node.layerName + " · "}{statusLabel(node.status)}</small>
                       </button>
                     </div>
                   );
@@ -665,7 +502,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
 
           <section className="mes-map-operation-bar">
             {[
-              ["当前工步", displayStep.status === "empty" ? displayStep.stepName : `${displayStep.layerName} / ${displayStep.stepName}`],
+              ["所选工步", displayStep.status === "empty" ? displayStep.stepName : `${displayStep.layerName} / ${displayStep.stepName}`],
               ["状态", statusLabel(displayStep.status)],
               ["负责人", currentOperator],
               ["开始时间", currentStartedAt],
@@ -680,7 +517,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                 <button
                   className="mes-skip-step-button"
                   type="button"
-                  disabled={!canSkip || advancing}
+                  disabled={!canSkip || advancing || failed}
                   onClick={handleSkipCurrentStep}
                 >
                   跳过
@@ -691,7 +528,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
           <details className="mes-execution-records">
             <summary>工步执行记录（点击展开）</summary>
             <div className="mes-execution-record-list">
-              {(sampleRoute?.steps ?? []).slice(0, 30).map((step) => (
+              {(sampleRoute?.steps ?? []).map((step) => (
                 <div key={step.id}>
                   <span>{String(step.layer_sequence_no).padStart(2, "0")}</span>
                   <strong>{step.layer_name} / 第 {step.step_sequence_no} 步 · {step.step_name}</strong>
@@ -705,25 +542,19 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
         </div>
       </section>
 
-      {isLayerDrawerOpen && template && drawerMode === "template" ? (
+      {isLayerDrawerOpen && template ? (
         <div className="mes-template-modal-shell" role="dialog" aria-modal="true">
           <div className="mes-template-modal">
             <header className="mes-template-modal-topbar">
               <div className="topbar-title">
-                <button className="drawer-trigger ghost-button" type="button" aria-label="菜单" disabled>
-                  ☰
-                </button>
                 <div>
                   <p className="eyebrow">SAMPLE MAINTENANCE</p>
                   <h2>样品建档维护</h2>
                 </div>
               </div>
               <div className="mes-template-modal-actions">
-                <span className="mes-saved-state">● 已保存</span>
-                <button className="ghost-button" type="button" disabled>
-                  版本历史
-                </button>
-                <button className="ghost-button mes-template-close-button" type="button" onClick={() => setIsLayerDrawerOpen(false)}>
+                {message && <span role="status">{message}</span>}
+                <button className="ghost-button mes-template-close-button" type="button" disabled={writingTemplate} onClick={() => setIsLayerDrawerOpen(false)}>
                   ×
                 </button>
               </div>
@@ -735,21 +566,15 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                   <header>
                     <h3>样品清单</h3>
                   </header>
-                  <input aria-label="按样品 UID 搜索" placeholder="按样品 UID 搜索" readOnly />
+                  <input aria-label="按样品 UID 搜索" placeholder="按样品 UID 搜索" value={sampleSearch} onChange={e => setSampleSearch(e.target.value)} />
                   <div className="mes-template-sample-list">
-                    {samples.slice(0, 8).map((item) => (
-                      <button
-                        className={item.id === sample?.id ? "active" : ""}
-                        key={item.id}
-                        type="button"
-                        disabled
-                      >
-                        <span>{item.sample_uid}</span>
-                        <strong>{item.sample_display_code}</strong>
-                        <em>{item.status}</em>
-                      </button>
+                    {projectSamples.map((item) => (
+                      <p key={item.id}>
+                        <strong>{item.sample_display_code}</strong><br />
+                        {item.sample_uid} · {item.status}
+                      </p>
                     ))}
-                    {samples.length ? null : <p className="subtle-text">暂无样品。</p>}
+                    {projectSamples.length ? null : <p className="subtle-text">暂无匹配的项目样品。</p>}
                   </div>
                 </section>
 
@@ -759,14 +584,13 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                 <div className="mes-template-editor-heading">
                   <div>
                     <h3>维护项目流程模板</h3>
-                    <p className="subtle-text">复制为草稿版本后编辑，发布后仅影响后续新建样品。</p>
+                    <p className="subtle-text">模板修改按项保存，已建立的样品路线保持不变。</p>
                   </div>
                 </div>
 
                 <div className="mes-template-compact-summary">
                   <div><span>项目编号</span><strong>{template.project_code}</strong></div>
                   <div><span>当前版本</span><strong>{template.version}</strong></div>
-                  <div><span>编辑版本</span><strong>{template.status === "active" ? `${template.version} 草稿` : template.status}</strong></div>
                   <div><span>模板状态</span><strong>{template.status}</strong></div>
                   <div><span>更新时间</span><strong>{template.updated_at ? template.updated_at.replace("T", " ").slice(0, 16) : "-"}</strong></div>
                 </div>
@@ -813,7 +637,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                               </div>
                             ) : null}
                           </div>
-                          <button className="ghost-button" type="button" disabled={saving} onClick={handleAddLayer}>
+                          <button className="ghost-button" type="button" disabled={writingTemplate} onClick={handleAddLayer}>
                             + 新增图层
                           </button>
                         </div>
@@ -831,7 +655,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                               <strong>{layer.layer_name}</strong>
                               <small>{layer.steps.length} 工段 · {layerSpecialRequirement(layer)}</small>
                             </div>
-                            <em>拖拽</em>
+                            <em>{layer.id === selectedDrawerLayer?.id ? "已选" : "查看"}</em>
                           </button>
                         ))}
                       </div>
@@ -865,7 +689,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                             placeholder="特殊要求"
                             onChange={(event) => setNewStepInstruction(event.target.value)}
                           />
-                          <button type="button" disabled={saving || !selectedDrawerLayer} onClick={handleAddStep}>
+                          <button type="button" disabled={writingTemplate || !selectedDrawerLayer} onClick={handleAddStep}>
                             + 新增工段
                           </button>
                         </div>
@@ -888,7 +712,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                                 <td>{step.step_name}</td>
                                 <td>
                                   <input
-                                    value={editingInstructions[step.id] ?? ""}
+                                    value={editingInstructions[step.id] ?? step.default_instruction ?? ""}
                                     placeholder="特殊要求"
                                     onChange={(event) =>
                                       setEditingInstructions((current) => ({
@@ -904,8 +728,8 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                                       className="ghost-button"
                                       type="button"
                                       disabled={
-                                        savingStepId === step.id ||
-                                        (editingInstructions[step.id] ?? "") === (step.default_instruction ?? "")
+                                        writingTemplate ||
+                                        (editingInstructions[step.id] ?? step.default_instruction ?? "") === (step.default_instruction ?? "")
                                       }
                                       onClick={() => handleSaveStepInstruction(step.id)}
                                     >
@@ -914,7 +738,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
                                     <button
                                       className="danger-button"
                                       type="button"
-                                      disabled={savingStepId === step.id}
+                                      disabled={writingTemplate}
                                       onClick={() => handleDeleteStep(step.id, step.step_name)}
                                     >
                                       删除
@@ -939,12 +763,7 @@ export function MesFlowArchivePanel({ sample, samples = [] }: MesFlowArchivePane
             <footer className="mes-template-modal-footer">
               <span />
               <div>
-                <button className="ghost-button" type="button" onClick={() => setIsLayerDrawerOpen(false)}>
-                  取消
-                </button>
-                <button type="button" onClick={() => setIsLayerDrawerOpen(false)}>
-                  应用选中图层
-                </button>
+                <button type="button" disabled={writingTemplate} onClick={() => setIsLayerDrawerOpen(false)}>关闭模板维护</button>
               </div>
             </footer>
           </div>

@@ -74,6 +74,15 @@ def _operation(conn, sid, item, *, planned=False):
     params = item.get("parameters", {})
     if not isinstance(params, dict) or any(not key.strip() for key in params):
         raise ValueError("参数请按名称填写")
+    if method_id:
+        from app.features.mes import _parameters, check_parameters
+        if instruction != method["instruction"]:
+            raise ValueError("说明与所选方法版本不符")
+        definition = _parameters(json.loads(method["parameters_json"]), legacy=True)
+        params = _parameters(params, legacy=True)
+        if planned and not params:
+            params = definition
+        check_parameters(definition, params, plan=planned)
     return dict(name=name, instruction=instruction, parameters=params, method_id=method_id,
                 chip_id=_chip(conn, sid, item.get("chip_id")))
 
@@ -106,6 +115,32 @@ def add_history(payload):
         else:
             expected = _number(payload.get("expected_revision"), "expected_revision", 0)
             values = dict(sample_id=sid, reason=reason)
+            if action == "relation":
+                other = _number(payload.get("related_id"), "related_id")
+                _sample(conn, other)
+                state = _text(payload, "state", True)
+                if other == sid or not reason or state not in ("confirmed", "withdrawn") or (not expected and state == "withdrawn"):
+                    raise ValueError("请核对关联样品、状态和依据")
+                latest = conn.execute("""SELECT MAX(revision) FROM sample_relations
+                    WHERE min(sample_id,related_id)=? AND max(sample_id,related_id)=?""",
+                    sorted((sid, other))).fetchone()[0] or 0
+                if latest != expected:
+                    raise ConflictError("实物关系已变化，请刷新核对")
+                rid = conn.execute("""INSERT INTO sample_relations(sample_id,related_id,relation,state,
+                         operator,reason,revision,created_at) VALUES (?,?,?,?,?,?,?,?)""",
+                    (sid,other,_text(payload,"relation",True),state,operator,reason,latest+1,now_iso())).lastrowid
+                return dict(conn.execute("SELECT * FROM sample_relations WHERE id=?", (rid,)).fetchone())
+            if action == "metric":
+                name, unit = _text(payload,"name",True), _text(payload,"unit",True)
+                latest = conn.execute("SELECT MAX(revision) FROM metric_definitions WHERE name=? AND unit=?",
+                                      (name,unit)).fetchone()[0] or 0
+                if latest != expected:
+                    raise ConflictError("指标版本已变化，请刷新核对")
+                rid = conn.execute("""INSERT INTO metric_definitions
+                    (name,unit,definition,operator,reason,revision,created_at) VALUES (?,?,?,?,?,?,?)""",
+                    (name,unit,_text(payload,"definition",True),operator,_text(payload,"reason",True),
+                     latest+1,now_iso())).lastrowid
+                return dict(conn.execute("SELECT * FROM metric_definitions WHERE id=?", (rid,)).fetchone())
             if action == "profile":
                 table = "research_profiles"
                 kind = _text(payload, "kind") or "unknown"
@@ -125,6 +160,8 @@ def add_history(payload):
                 if payload.get("method_id") not in (None, "") or payload.get("chip_id") not in (None, ""):
                     raise ValueError("方法定义不能绑定其他方法或具体 Chip")
                 op = _operation(conn, sid, payload)
+                from app.features.mes import _parameters
+                op["parameters"] = _parameters(op["parameters"], legacy=True)
                 values = dict(name=op["name"], instruction=op["instruction"],
                               parameters_json=_json(op["parameters"]))
             else:
@@ -135,9 +172,9 @@ def add_history(payload):
                                   (values[key],)).fetchone()[0] or 0
             if latest != expected:
                 raise ConflictError("已有更新，请刷新后核对版本")
-            if expected and action != "method" and not reason:
+            if expected and not reason:
                 raise ValueError("变更请填写原因")
-            values.update(operator=operator, revision=expected + 1)
+            values.update(operator=operator, revision=expected + 1, reason=reason)
 
         values["created_at"] = now_iso()
         fields = ", ".join(values)
@@ -173,6 +210,9 @@ def get_history(query):
                 ORDER BY p.id DESC LIMIT 1""", (project,)).fetchone()
             project_info[field] = row[0] if row else ""
         result = {"project": project_info}
+        result["relations"] = rows_dict(conn.execute("""SELECT * FROM sample_relations
+            WHERE sample_id=? OR related_id=? ORDER BY id DESC""",(sid,sid)))
+        result["metrics"] = rows_dict(conn.execute("SELECT * FROM metric_definitions ORDER BY id DESC"))
         for field in ("profiles", "plans"):
             result[field] = [_row(r) for r in conn.execute(
                 f"SELECT * FROM research_{field} WHERE sample_id=? ORDER BY revision DESC", (sid,))]
@@ -205,12 +245,34 @@ def get_history(query):
         start = _utc(steps[0]["performed_at"]) if step_id else ""
         result["runs"] = [r for r in runs if (not at or _utc(r["tested_at"]) <= at)
                           and (not step_id or (start and _utc(r["tested_at"]) > start))]
+        mes_id = _number(param("sample_step_id"), "sample_step_id") if param("sample_step_id") else None
+        if mes_id and step_id:
+            raise ValueError("请只选择一个工步")
         mes = rows_dict(conn.execute(
-            """SELECT m.id, m.layer_name, m.step_name, m.completed_at, m.status, p.id AS record_id,
-                      p.details_json FROM mes_sample_steps m
+            """SELECT m.id,m.layer_name,m.step_name,m.completed_at,m.performed_at,m.chip_ids_json,
+                      m.chip_id,m.method_id,m.status,m.operator,p.id AS record_id,p.details_json
+               FROM mes_sample_steps m
                LEFT JOIN mes_record_links l ON l.sample_step_id=m.id AND l.completion=1
                LEFT JOIN process_records p ON p.id=l.process_record_id AND p.sample_id=m.sample_id
-               WHERE m.sample_id=? ORDER BY m.sample_route_id,m.layer_sequence_no,m.step_sequence_no""", (sid,)))
-        result["mes_steps"] = [m for m in mes if not at or
-                               (m["completed_at"] and _utc(m["completed_at"]) < at)]
+               WHERE m.sample_id=? AND m.status!='removed' AND (? IS NULL OR m.id=?)
+               ORDER BY m.sample_route_id,m.layer_sequence_no,m.step_sequence_no""", (sid, mes_id, mes_id)))
+        result["mes_steps"], result["undated_mes"] = [], []
+        for item in mes:
+            targets = json.loads(item.pop("chip_ids_json")) or ([item["chip_id"]] if item["chip_id"] else [])
+            item["chip_ids"] = targets
+            if cid and targets and cid not in targets:
+                continue
+            when = _utc(item["performed_at"])
+            if mes_id:
+                if not item["record_id"]:
+                    raise ValueError("只能反查实际执行的工步")
+                result["chips"] = [c for c in result["chips"] if not targets or c["id"] in targets]
+                result["runs"] = [r for r in result["runs"] if when and _utc(r["tested_at"]) > when
+                                  and (not targets or r["chip_id"] in targets)]
+            if not at or (item["record_id"] and when and when < at):
+                result["mes_steps"].append(item)
+            elif item["record_id"] and (not when or when == at):
+                result["undated_mes"].append(item)
+        if mes_id and not result["mes_steps"] and not result["undated_mes"]:
+            raise LookupError("当前范围没有该执行工步")
         return result

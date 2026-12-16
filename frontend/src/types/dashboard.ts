@@ -29,6 +29,7 @@ export type DashboardSummary = {
   chip_run_count: number;
   chip_result_count: number;
   research_report_count: number;
+  last_report: {id:number;question:string;candidates:number;included:number;sample_id:number} | null;
   original_count: number;
   measurement_counts: { total: number; manual: number; parsed: number; unit_unknown: number };
   data_count: number;

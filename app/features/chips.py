@@ -17,7 +17,7 @@ from app.validation import now_iso, parse_float, rows_dict
 FORMAT = "chip_csv_v1"
 CHIP_FIELDS = ("wafer_uid", "die_code", "mapping_ref", "package_uid", "selection")
 REQUIRED = {"chip_uid", "run_uid", "channel", "condition_key", "tested_at", "metric", "value", "unit"}
-OPTIONAL = {"device_id", "status", "valid", "invalid_reason", "quality_status"}
+OPTIONAL = {"channel_ref", "device_id", "status", "valid", "invalid_reason", "quality_status"}
 
 
 def _id(value):
@@ -125,11 +125,13 @@ def get_chip_results(chip_id, query):
             """SELECT t.*, r.chip_id,r.run_uid,r.condition_key,r.conditions_json,r.tested_at,
                       r.status,r.invalid_reason,f.original_filename,f.relative_path,f.dataset_id
                FROM chip_runs r JOIN chip_results t ON t.run_id=r.id
-               JOIN performance_dataset_files f ON f.id=t.performance_file_id WHERE """
+               LEFT JOIN performance_dataset_files f ON f.id=t.performance_file_id WHERE """
             + " AND ".join(where) + " ORDER BY r.tested_at,r.id,t.id", args,
         ))
         for item in rows:
             item["conditions"] = json.loads(item.pop("conditions_json"))
+            item["revisions"] = rows_dict(conn.execute("""SELECT * FROM chip_result_revisions
+                WHERE result_id=? ORDER BY id DESC""", (item["id"],)))
         return rows
 
 
@@ -186,7 +188,9 @@ def _parse_row(data, conditions):
     data["value"] = parse_float(data["value"], "value")
     if status == "valid" and data["value"] is None:
         raise ValueError("有效轮次缺少数值")
-    for key in ("device_id", "invalid_reason", "quality_status"):
+    if data.get("device_id") and not data.get("channel_ref"):
+        raise ValueError("器件与通道的对应需要 channel_ref 依据")
+    for key in ("device_id", "channel_ref", "invalid_reason", "quality_status"):
         data.setdefault(key, "")
 
 
@@ -302,9 +306,94 @@ def commit_import(payload):
             runs.add(item["run_id"])
             result = conn.execute(
                 """INSERT INTO chip_results(run_id,channel,device_id,metric,value,unit,performance_file_id,
-                   sha256,source_row,parser_version,raw_value,quality_status,created_at,operator)
+                   sha256,source_row,parser_version,raw_value,quality_status,created_at,operator,channel_ref)
                    VALUES (:run_id,:channel,:device_id,:metric,:value,:unit,:performance_file_id,
-                   :sha256,:source_row,:parser_version,:raw_value,:quality_status,:created_at,:operator)""", item,
+                   :sha256,:source_row,:parser_version,:raw_value,:quality_status,:created_at,:operator,:channel_ref)""", item,
             )
             ids.append(result.lastrowid)
         return dict(inserted=len(ids), duplicate=summary["duplicate"], run_count=len(runs), result_ids=ids)
+
+def link_result(chip_id, payload):
+    """Use an existing measured value without inventing an instrument file."""
+    from app.features.processing import fetch_processing_source
+
+    sid, cid, source_id = _id(payload.get("sample_id")), _id(chip_id), _id(payload.get("source_row_id"))
+    source = _text(payload, "source")
+    operator = _text(payload, "operator")
+    conditions = payload.get("conditions")
+    if source not in ("manual", "parsed") or not isinstance(conditions, dict):
+        raise ValueError("请明确来源和测试条件")
+    with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        chip = conn.execute("SELECT * FROM chips WHERE id=? AND sample_id=?", (cid, sid)).fetchone()
+        if not chip:
+            raise LookupError("Chip 不属于当前样品")
+        row = next((m for m in fetch_processing_source(conn, sid)
+                    if m["source"] == source and m["source_row_id"] == source_id), None)
+        if not row or (source == "parsed" and not row["input_file_id"]):
+            raise ValueError("来源缺失、已更新或尚未核实")
+        unit = row["unit"] or _text(payload, "unit")
+        if not row["unit"]:
+            _text(payload, "unit_ref")
+        data = {k: _text(payload, k, "") for k in ("device_id", "channel", "channel_ref", "run_uid",
+                                                  "condition_key", "status", "invalid_reason", "quality_status")}
+        data.update(chip_uid=chip["chip_uid"], chip_id=cid, metric=row["metric_name"], unit=unit,
+                    value=str(row["numeric_value"]), tested_at=_text(payload, "tested_at"))
+        _parse_row(data, conditions)
+        existing = conn.execute("SELECT conditions_json FROM chip_runs WHERE condition_key=? LIMIT 1",
+                                (data["condition_key"],)).fetchone()
+        if existing and existing[0] != data["conditions_json"]:
+            raise ConflictError("同一条件键对应不同条件")
+        data.update(created_at=now_iso(), operator=operator, parser_version=row["parser_version"] or source,
+                    test_data_id=source_id if source == "manual" else None,
+                    parsed_record_id=source_id if source == "parsed" else None,
+                    source_row=row["record_index"] if row["record_index"] is not None else source_id,
+                    sha256=row["sha256"] or "", unit_ref=_text(payload,"unit_ref",""))
+        conn.execute("""INSERT INTO chip_runs(chip_id,run_uid,condition_key,conditions_json,tested_at,
+                      status,invalid_reason,created_at) VALUES (:chip_id,:run_uid,:condition_key,
+                      :conditions_json,:tested_at,:status,:invalid_reason,:created_at)
+                      ON CONFLICT(chip_id,run_uid) DO NOTHING""", data)
+        run = conn.execute("SELECT * FROM chip_runs WHERE chip_id=:chip_id AND run_uid=:run_uid",data).fetchone()
+        if any(data[k] != run[k] for k in ("condition_key","conditions_json","tested_at","status","invalid_reason")):
+            raise ConflictError("已有轮次信息不一致")
+        data["run_id"] = run["id"]
+        previous = conn.execute("""SELECT * FROM chip_results WHERE test_data_id=:test_data_id
+                                 OR parsed_record_id=:parsed_record_id""", data).fetchone()
+        if previous:
+            if all(previous[k] == data[k] for k in ("run_id","channel","device_id","channel_ref","unit","unit_ref","quality_status")):
+                return dict(previous)
+            raise ConflictError("测量已关联其他结果")
+        prior = conn.execute("""SELECT * FROM chip_results WHERE run_id=:run_id AND channel=:channel
+                      AND device_id=:device_id AND metric=:metric""", data).fetchone()
+        if prior:
+            old_id = prior["parsed_record_id"]
+            if not old_id or source != "parsed" or payload.get("expected_parsed_record_id") != old_id:
+                raise ConflictError("该轮次已有记录，重解析请核对原记录 ID")
+            old = conn.execute("""SELECT b.raw_data_id, r.record_index, f.id AS file_id
+               FROM parsed_records r JOIN parsed_data b ON b.id=r.parsed_data_id
+               JOIN raw_data_files f ON f.raw_data_id=b.raw_data_id
+                    AND f.id=json_extract(b.summary_json,'$.source_file.file_id')
+               WHERE r.id=? AND b.sample_id=? AND r.sample_id=? AND r.raw_data_id=b.raw_data_id""",
+               (old_id,sid,sid)).fetchone()
+            if (not old or old["file_id"] != row["input_file_id"] or row["record_index"] is None
+                    or old["record_index"] != row["record_index"] or prior["unit"] != data["unit"]
+                    or old_id in {r["source_row_id"] for r in fetch_processing_source(conn,sid)
+                                  if r["source"] == "parsed"}):
+                raise ConflictError("仅可重挂同一原件、序号和单位的已失效解析记录")
+            reason = _text(payload, "reason")
+            conn.execute("""INSERT INTO chip_result_revisions(result_id,previous_json,operator,reason,created_at)
+                        VALUES (?,?,?,?,?)""",(prior["id"],json.dumps(dict(prior),ensure_ascii=False),
+                                               operator,reason,data["created_at"]))
+            conn.execute("""UPDATE chip_results SET parsed_record_id=:parsed_record_id, value=:value,
+                raw_value=:raw_value, parser_version=:parser_version, sha256=:sha256, unit_ref=:unit_ref,
+                channel_ref=:channel_ref, quality_status=:quality_status, operator=:operator,created_at=:created_at
+                WHERE id=:id""",dict(data,id=prior["id"]))
+            return dict(conn.execute("SELECT * FROM chip_results WHERE id=?", (prior["id"],)).fetchone())
+        if payload.get("expected_parsed_record_id"):
+            raise ConflictError("未匹配到原结果，请核对轮次")
+        rid = conn.execute("""INSERT INTO chip_results(run_id,channel,device_id,channel_ref,metric,value,unit,
+                        test_data_id,parsed_record_id,sha256,source_row,parser_version,raw_value,quality_status,
+                        created_at,operator,unit_ref) VALUES (:run_id,:channel,:device_id,:channel_ref,:metric,:value,
+                        :unit,:test_data_id,:parsed_record_id,:sha256,:source_row,:parser_version,:raw_value,
+                        :quality_status,:created_at,:operator,:unit_ref)""",data).lastrowid
+        return dict(conn.execute("SELECT * FROM chip_results WHERE id=?", (rid,)).fetchone())

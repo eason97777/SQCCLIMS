@@ -6,12 +6,6 @@ import statistics
 import zipfile
 from datetime import datetime
 
-from parsers.cd_violin_visualizer import SCRIPT_NAME as CD_VIOLIN_SCRIPT_NAME
-from parsers.cd_violin_visualizer import SCRIPT_VERSION as CD_VIOLIN_SCRIPT_VERSION
-from parsers.cd_violin_visualizer import generate_cd_violin_visualization
-from parsers.resistance_heatmap_visualizer import SCRIPT_NAME as RESISTANCE_HEATMAP_SCRIPT_NAME
-from parsers.resistance_heatmap_visualizer import SCRIPT_VERSION as RESISTANCE_HEATMAP_SCRIPT_VERSION
-from parsers.resistance_heatmap_visualizer import generate_resistance_heatmap_visualization
 
 import app.config as config
 from app.db import db_session
@@ -322,6 +316,11 @@ def write_summary_csv(path, rows):
             writer.writerow(row if isinstance(row, dict) else {})
 
 def create_resistance_visualization_job(parsed, payload):
+    try:
+        from parsers.resistance_heatmap_visualizer import (generate_resistance_heatmap_visualization,
+            SCRIPT_NAME as RESISTANCE_HEATMAP_SCRIPT_NAME, SCRIPT_VERSION as RESISTANCE_HEATMAP_SCRIPT_VERSION)
+    except ImportError as exc:
+        raise ValueError("请安装 requirements.txt 中的绘图依赖") from exc
     if payload.get("chart_type") != "resistance_wafer_heatmap":
         raise ValueError("resistance parsed_data only supports resistance_wafer_heatmap")
 
@@ -457,6 +456,11 @@ def visualize_parsed_data(parsed_data_id, payload=None):
     if parsed["data_type"] != "cd_sem":
         raise ValueError("当前标准化数据暂无可视化支持")
 
+    try:
+        from parsers.cd_violin_visualizer import (generate_cd_violin_visualization,
+            SCRIPT_NAME as CD_VIOLIN_SCRIPT_NAME, SCRIPT_VERSION as CD_VIOLIN_SCRIPT_VERSION)
+    except ImportError as exc:
+        raise ValueError("请安装 requirements.txt 中的绘图依赖") from exc
     parameters = {
         "chart_type": payload.get("chart_type", "violin"),
         "x_field": payload.get("x_field", "dose"),

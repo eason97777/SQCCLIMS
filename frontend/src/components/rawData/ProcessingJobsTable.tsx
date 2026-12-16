@@ -1,3 +1,4 @@
+import { FileLink } from "../common/AuthenticatedFile";
 import { useMemo, useState } from "react";
 import type { ProcessingJobRecord } from "../../types/rawData";
 import { formatDateTime } from "../../utils/formatDate";
@@ -102,10 +103,10 @@ export function ProcessingJobsTable({ jobs }: ProcessingJobsTableProps) {
                     const links = outputLinkEntries(job.output_json);
                     return links.length > 0 ? (
                       <div className="job-output-links">
-                        {links.map((link) => (
-                          <a href={link.url} key={`${job.id}-${link.label}`} target="_blank" rel="noreferrer">
+                        {links.map((link, index) => (
+                          <FileLink href={link.url} key={`${job.id}-${link.label}-${index}`}>
                             {link.label}
-                          </a>
+                          </FileLink>
                         ))}
                       </div>
                     ) : "-";

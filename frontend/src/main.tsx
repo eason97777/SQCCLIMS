@@ -2,11 +2,12 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { RouterProvider } from "react-router-dom";
 import { router } from "./router";
-import { AuthProvider, useAuth } from "./stores/authStore";
+import { AuthProvider } from "./stores/authStore";
+import { useAuth } from "./stores/authContext";
 import { Login } from "./components/auth/Login";
 import "./styles.css";
 
-function Root() {
+export function Root() {
   const { status, gated } = useAuth();
 
   if (status === "loading") {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { InvalidTokenError, useAuth } from "../../stores/authStore";
+import { InvalidTokenError, useAuth } from "../../stores/authContext";
 
 export function Login() {
   const { login } = useAuth();

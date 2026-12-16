@@ -1,7 +1,5 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
@@ -15,27 +13,7 @@ import {
 import { getAuthMe } from "../api/authApi";
 import type { AuthRole } from "../types/auth";
 
-type AuthStatus = "loading" | "ready";
-
-export type AuthState = {
-  status: AuthStatus;
-  authEnabled: boolean;
-  authenticated: boolean;
-  role: AuthRole | null;
-  /** True only when auth is enabled and the user is not yet authenticated. */
-  gated: boolean;
-  login: (token: string) => Promise<void>;
-  logout: () => void;
-};
-
-export class InvalidTokenError extends Error {
-  constructor(message = "访问令牌无效，请检查后重试") {
-    super(message);
-    this.name = "InvalidTokenError";
-  }
-}
-
-const AuthContext = createContext<AuthState | null>(null);
+import { AuthContext, InvalidTokenError, type AuthState, type AuthStatus } from "./authContext";
 
 export function AuthProvider({ children }: PropsWithChildren) {
   const [status, setStatus] = useState<AuthStatus>("loading");
@@ -137,12 +115,4 @@ export function AuthProvider({ children }: PropsWithChildren) {
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth(): AuthState {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
-  return ctx;
 }

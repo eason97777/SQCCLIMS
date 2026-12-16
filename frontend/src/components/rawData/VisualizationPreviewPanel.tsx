@@ -1,3 +1,4 @@
+import { FileLink, FilePreview } from "../common/AuthenticatedFile";
 import { useEffect, useMemo, useState } from "react";
 import type {
   ParsedDataRecord,
@@ -162,9 +163,14 @@ export function VisualizationPreviewPanel({
   const [xOrderState, setXOrderState] = useState({ field: "", values: [] as string[] });
   const [chartEditForm, setChartEditForm] = useState<ChartEditForm>(defaultChartEditForm());
   const [selectedChartKeys, setSelectedChartKeys] = useState<string[]>([]);
-  const [recordOptions, setRecordOptions] = useState<ParsedRecordOptionsResponse | null>(null);
-  const [recordOptionsLoading, setRecordOptionsLoading] = useState(false);
-  const [recordOptionsError, setRecordOptionsError] = useState("");
+  const [optionsResult, setOptionsResult] = useState<{
+    id: number; data?: ParsedRecordOptionsResponse; error?: string;
+  }>();
+  const optionsId = selectedParsedData?.data_type === "cd_sem" ? selectedParsedData.id : undefined;
+  const currentOptions = optionsResult?.id === optionsId ? optionsResult : undefined;
+  const recordOptions = currentOptions?.data ?? null;
+  const recordOptionsLoading = !!optionsId && !currentOptions;
+  const recordOptionsError = currentOptions?.error ?? "";
   const [expandedPanels, setExpandedPanels] = useState<Record<ConfigPanelKey, boolean>>({
     analysis: true,
     parameters: false,
@@ -193,39 +199,15 @@ export function VisualizationPreviewPanel({
   }, [processingJobs, selectedParsedData]);
 
   useEffect(() => {
-    if (!selectedParsedData || selectedParsedData.data_type !== "cd_sem") {
-      setRecordOptions(null);
-      setRecordOptionsError("");
-      setRecordOptionsLoading(false);
-      return;
-    }
-
-    const abortToken = { cancelled: false };
-    setRecordOptionsLoading(true);
-    setRecordOptionsError("");
-
-    getParsedRecordOptions(selectedParsedData.id)
-      .then((loadedOptions) => {
-        if (!abortToken.cancelled) {
-          setRecordOptions(loadedOptions);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!abortToken.cancelled) {
-          setRecordOptions(null);
-          setRecordOptionsError(error instanceof Error ? error.message : "record options load failed");
-        }
-      })
-      .finally(() => {
-        if (!abortToken.cancelled) {
-          setRecordOptionsLoading(false);
-        }
-      });
-
-    return () => {
-      abortToken.cancelled = true;
-    };
-  }, [selectedParsedData]);
+    if (!optionsId) return;
+    let active = true;
+    getParsedRecordOptions(optionsId).then(data => {
+      if (active) setOptionsResult({id: optionsId, data});
+    }).catch(error => {
+      if (active) setOptionsResult({id: optionsId, error: error instanceof Error ? error.message : "载入选项失败"});
+    });
+    return () => { active = false; };
+  }, [optionsId]);
 
   const charts = useMemo(() => sortCharts(output?.charts || []), [output?.charts]);
   const hasCharts = charts.length > 0;
@@ -647,8 +629,8 @@ export function VisualizationPreviewPanel({
               <div className="visualization-preview-header">
                 <h4>{hasCharts ? "多图结果" : "图表"}</h4>
                 <div className="job-output-links">
-                  {output.report_url ? <a href={output.report_url} target="_blank" rel="noreferrer">report</a> : null}
-                  {output.report_json_url ? <a href={output.report_json_url} target="_blank" rel="noreferrer">json</a> : null}
+                  {output.report_url ? <FileLink href={output.report_url}>report</FileLink> : null}
+                  {output.report_json_url ? <FileLink href={output.report_json_url}>json</FileLink> : null}
                 </div>
               </div>
 
@@ -681,15 +663,15 @@ export function VisualizationPreviewPanel({
                           </button>
                         </div>
                         {chart.chart_url ? (
-                          <a href={chart.chart_url} target="_blank" rel="noreferrer">
+                          <FileLink href={chart.chart_url}>
                             打开图片
-                          </a>
+                          </FileLink>
                         ) : null}
                       </div>
 
                       {chart.chart_url ? (
                         <div className="visualization-chart-thumb">
-                          <img src={chart.chart_url} alt={chart.title || chart.key} loading="lazy" />
+                          <FilePreview src={chart.chart_url} alt={chart.title || chart.key} loading="lazy" />
                         </div>
                       ) : (
                         <div className="visualization-chart-missing">图片不可用</div>
@@ -700,9 +682,9 @@ export function VisualizationPreviewPanel({
                 </div>
               ) : output.chart_url ? (
                 <div className="visualization-single-chart">
-                  <a href={output.chart_url} target="_blank" rel="noreferrer">打开图片</a>
+                  <FileLink href={output.chart_url}>打开图片</FileLink>
                   <div className="visualization-chart-frame">
-                    <img src={output.chart_url} alt="CD violin chart" />
+                    <FilePreview src={output.chart_url} alt="CD violin chart" />
                   </div>
                 </div>
               ) : (

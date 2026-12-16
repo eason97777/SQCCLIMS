@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { ProjectHandoff } from "../components/ProjectHandoff";
 import { useDashboardStore } from "../stores/dashboardStore";
 import { getSampleDisplayCode } from "../utils/sampleFields";
@@ -47,6 +48,10 @@ export function DashboardPage() {
         </section>
       ) : null}
 
+      {summary?.last_report && <p>
+        最近报告 <Link to={`/research?tab=reports&sample_id=${summary.last_report.sample_id}&report_id=${summary.last_report.id}`}>{summary.last_report.question}</Link>
+        {" · "}该报告范围内入选 {summary.last_report.included} / {summary.last_report.candidates}
+      </p>}
       <ProjectHandoff />
 
       <div className="two-column dashboard-two-column">

@@ -1,18 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   getProcessFieldSuggestions,
-  getProcessLayerSuggestions,
-  getProcessSampleSuggestions,
-  lookupProcessSample,
   saveProcessRecord,
 } from "../api/processRecordsApi";
 import { ApiError } from "../api/apiClient";
 import { getSampleMesRoute } from "../api/mesApi";
 import type { Sample } from "../types/sample";
-import type { ProcessRecord, ProcessRecordStatus, ProcessStage, ProcessSampleLookupResponse } from "../types/processRecord";
-import { PROCESS_STAGES } from "../utils/processStages";
-
-const processTabs = PROCESS_STAGES;
+import type { ProcessRecord, ProcessRecordStatus, ProcessStage } from "../types/processRecord";
+import { FlowWorkspace, type StandardProps } from "../components/flow/FlowWorkspace";
 
 type WaferForm = {
   substrate_type: string;
@@ -159,12 +154,6 @@ type TextFieldProps = {
   disabled?: boolean;
   placeholder?: string;
   onChange?: (value: string) => void;
-};
-
-const defaultWaferForm: WaferForm = {
-  substrate_type: "",
-  resistance_type: "",
-  wafer_thickness: "",
 };
 
 const defaultLithographyForm: LithographyForm = {
@@ -709,10 +698,6 @@ function hasMeaningfulRecordDetails(record: ProcessRecord | null) {
   });
 }
 
-function normalizeRecordLayer(layer: string) {
-  return layer.trim() || "默认图层";
-}
-
 function fillWaferRecord(record: ProcessRecord | null) {
   return {
     substrate_type: record?.substrate_type || "",
@@ -1043,111 +1028,6 @@ function ProcessTextField({ label, value, disabled, placeholder, onChange }: Tex
   );
 }
 
-function LayerCombobox({
-  value,
-  disabled,
-  sampleId,
-  onChange,
-  onCommit,
-}: {
-  value: string;
-  disabled: boolean;
-  sampleId?: number;
-  onChange: (value: string) => void;
-  onCommit?: (value: string) => void;
-}) {
-  const fieldRef = useRef<HTMLLabelElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-
-  function commitLayer(nextValue = value) {
-    const normalized = normalizeRecordLayer(nextValue);
-    onCommit?.(normalized === "默认图层" ? "" : normalized);
-  }
-
-  useEffect(() => {
-    function handlePointerDown(event: PointerEvent) {
-      if (fieldRef.current && !fieldRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-
-    window.addEventListener("pointerdown", handlePointerDown);
-    return () => window.removeEventListener("pointerdown", handlePointerDown);
-  }, []);
-
-  useEffect(() => {
-    if (!sampleId || disabled || !open) {
-      setSuggestions([]);
-      setLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    setLoading(true);
-    const timer = window.setTimeout(async () => {
-      try {
-        const rows = await getProcessLayerSuggestions(sampleId, value);
-        if (!cancelled) {
-          setSuggestions(rows);
-        }
-      } catch {
-        if (!cancelled) {
-          setSuggestions([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    }, 180);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [disabled, open, sampleId, value]);
-
-  return (
-    <label className="process-record-field process-sample-combobox" ref={fieldRef}>
-      <span>工艺图层</span>
-      <input
-        disabled={disabled || !onCommit}
-        placeholder="请选择或输入工艺图层"
-        value={value}
-        onBlur={() => {
-          window.setTimeout(() => setOpen(false), 120);
-          commitLayer();
-        }}
-        onChange={(event) => {
-          onChange(event.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            commitLayer();
-            setOpen(false);
-          }
-        }}
-      />
-      {open && !disabled && (loading || suggestions.length > 0) && (
-        <SuggestionPopover
-          loading={loading}
-          suggestions={suggestions}
-          onPick={(pickedValue) => {
-            onChange(pickedValue);
-            onCommit?.(pickedValue);
-            setOpen(false);
-          }}
-        />
-      )}
-    </label>
-  );
-}
-
 function ProcessSelectField({
   label,
   value,
@@ -1214,39 +1094,24 @@ function WaferSuggestField({
   onChange: (value: string) => void;
 }) {
   const fieldRef = useRef<HTMLLabelElement | null>(null);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [answer, setAnswer] = useState<{ query:string; rows:string[] }>();
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const suggestions = answer?.query === value ? answer.rows : [];
+  const loading = answer?.query !== value;
 
   useEffect(() => {
-    if (disabled) {
-      setSuggestions([]);
-      setOpen(false);
-      return;
-    }
-
-    let cancelled = false;
-    setLoading(true);
+    if (disabled) return;
+    let active = true;
     const timer = window.setTimeout(async () => {
       try {
         const rows = await getProcessFieldSuggestions(field, value);
-        if (!cancelled) {
-          setSuggestions(rows);
-        }
+        if (active) setAnswer({query:value, rows});
       } catch {
-        if (!cancelled) {
-          setSuggestions([]);
-          setOpen(false);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (active) setAnswer({query:value, rows:[]});
       }
     }, 180);
-
     return () => {
-      cancelled = true;
+      active = false;
       window.clearTimeout(timer);
     };
   }, [disabled, field, value]);
@@ -1280,7 +1145,7 @@ function WaferSuggestField({
           }
         }}
       />
-      {open && (
+      {open && !disabled && (
         <SuggestionPopover
           loading={loading}
           suggestions={suggestions}
@@ -1317,18 +1182,14 @@ function LithographyFormView({
   form,
   sectionState,
   disabled,
-  sampleId,
   onChange,
-  onLayerCommit,
   onEditSection,
   onSaveSection,
 }: {
   form: LithographyForm;
   sectionState: LithographySectionState;
   disabled: boolean;
-  sampleId?: number;
   onChange: <K extends keyof LithographyForm>(key: K, value: LithographyForm[K]) => void;
-  onLayerCommit?: (value: string) => void;
   onEditSection: (section: keyof LithographySectionState) => void;
   onSaveSection: (section: keyof LithographySectionState) => void;
 }) {
@@ -1345,13 +1206,7 @@ function LithographyFormView({
   return (
     <div className="process-lithography-body process-coating-body">
       <div className="process-coating-top-row">
-        <LayerCombobox
-          disabled={disabled}
-          sampleId={sampleId}
-          value={form.layer}
-          onChange={(value) => onChange("layer", value)}
-          onCommit={onLayerCommit}
-        />
+        <ReadonlyField label="工艺层" value={form.layer} />
         <ReadonlyField label="自动状态" value={getLithographyStageStatus(sectionState)} />
       </div>
 
@@ -1596,17 +1451,13 @@ function DetectionFormView({
   form,
   locked,
   disabled,
-  sampleId,
   onChange,
-  onLayerCommit,
   onPointChange,
 }: {
   form: DetectionForm;
   locked: boolean;
   disabled: boolean;
-  sampleId?: number;
   onChange: <K extends keyof Omit<DetectionForm, "points">>(key: K, value: DetectionForm[K]) => void;
-  onLayerCommit?: (value: string) => void;
   onPointChange: (key: DetectionPointKey, value: string) => void;
 }) {
   const result = getDetectionResult(form);
@@ -1622,13 +1473,7 @@ function DetectionFormView({
   return (
     <div className="process-lithography-body process-coating-body process-detection-body">
       <div className="process-coating-top-row">
-        <LayerCombobox
-          disabled={disabled}
-          sampleId={sampleId}
-          value={form.layer}
-          onChange={(value) => onChange("layer", value)}
-          onCommit={onLayerCommit}
-        />
+        <ReadonlyField label="工艺层" value={form.layer} />
         <ReadonlyField label="自动状态" value={locked ? "已完成" : "填写中"} />
       </div>
 
@@ -1842,16 +1687,12 @@ function CoatingFormView({
   form,
   lockedFields,
   disabled,
-  sampleId,
   onChange,
-  onLayerCommit,
 }: {
   form: CoatingForm;
   lockedFields: CoatingFieldLocks;
   disabled: boolean;
-  sampleId?: number;
   onChange: <K extends keyof CoatingForm>(key: K, value: CoatingForm[K]) => void;
-  onLayerCommit?: (value: string) => void;
 }) {
   const status = getCoatingStageStatus(form);
   const currentTemplate = coatingMachineTemplates.find((template) => template.name === form.machineTemplate);
@@ -1866,13 +1707,7 @@ function CoatingFormView({
   return (
     <div className="process-lithography-body process-coating-body">
       <div className="process-coating-top-row">
-        <LayerCombobox
-          disabled={disabled}
-          sampleId={sampleId}
-          value={form.layer}
-          onChange={(value) => onChange("layer", value)}
-          onCommit={onLayerCommit}
-        />
+        <ReadonlyField label="工艺层" value={form.layer} />
         <ReadonlyField label="自动状态" value={status} />
       </div>
 
@@ -2073,16 +1908,12 @@ function EtchingFormView({
   form,
   lockedFields,
   disabled,
-  sampleId,
   onChange,
-  onLayerCommit,
 }: {
   form: EtchingForm;
   lockedFields: EtchingFieldLocks;
   disabled: boolean;
-  sampleId?: number;
   onChange: (key: keyof EtchingForm, value: string) => void;
-  onLayerCommit?: (value: string) => void;
 }) {
   const status = getEtchingStageStatus(form);
   const filledCount = Object.values(form).filter((value) => value.trim()).length;
@@ -2093,13 +1924,7 @@ function EtchingFormView({
   return (
     <div className="process-lithography-body process-coating-body">
       <div className="process-coating-top-row">
-        <LayerCombobox
-          disabled={disabled}
-          sampleId={sampleId}
-          value={form.layer}
-          onChange={(value) => onChange("layer", value)}
-          onCommit={onLayerCommit}
-        />
+        <ReadonlyField label="工艺层" value={form.layer} />
         <ReadonlyField label="自动状态" value={status} />
       </div>
 
@@ -2324,16 +2149,12 @@ function WetProcessFormView({
   form,
   lockedFields,
   disabled,
-  sampleId,
   onChange,
-  onLayerCommit,
 }: {
   form: WetProcessForm;
   lockedFields: WetProcessFieldLocks;
   disabled: boolean;
-  sampleId?: number;
   onChange: <K extends keyof WetProcessForm>(key: K, value: WetProcessForm[K]) => void;
-  onLayerCommit?: (value: string) => void;
 }) {
   const status = getWetProcessStageStatus(form);
   const currentTemplate = wetProcessTemplates.find((template) => template.name === form.processTemplate) ?? wetProcessTemplates[0];
@@ -2348,13 +2169,7 @@ function WetProcessFormView({
   return (
     <div className="process-lithography-body process-coating-body">
       <div className="process-coating-top-row">
-        <LayerCombobox
-          disabled={disabled}
-          sampleId={sampleId}
-          value={form.layer}
-          onChange={(value) => onChange("layer", value)}
-          onCommit={onLayerCommit}
-        />
+        <ReadonlyField label="工艺层" value={form.layer} />
         <ReadonlyField label="自动状态" value={status} />
       </div>
 
@@ -2439,38 +2254,42 @@ function WetProcessFormView({
 }
 
 export function ProcessRecordPage() {
-  const [activeStage, setActiveStage] = useState<ProcessStage>("光刻");
-  const lookupRef = useRef<HTMLLabelElement | null>(null);
-  const sampleSuggestionRequestRef = useRef(0);
-  const [query, setQuery] = useState("");
-  const [selectedSample, setSelectedSample] = useState<Sample | null>(null);
-  const [savedRecord, setSavedRecord] = useState<ProcessRecord | null>(null);
-  const [waferForm, setWaferForm] = useState<WaferForm>(defaultWaferForm);
-  const [lithographyForm, setLithographyForm] = useState<LithographyForm>(defaultLithographyForm);
-  const [lithographySectionState, setLithographySectionState] = useState<LithographySectionState>(
-    defaultLithographySectionState,
-  );
-  const [detectionForm, setDetectionForm] = useState<DetectionForm>(defaultDetectionForm);
-  const [detectionLocked, setDetectionLocked] = useState(false);
-  const [coatingForm, setCoatingForm] = useState<CoatingForm>(defaultCoatingForm);
-  const [coatingFieldLocks, setCoatingFieldLocks] = useState<CoatingFieldLocks>({});
-  const [etchingForm, setEtchingForm] = useState<EtchingForm>(defaultEtchingForm);
-  const [etchingFieldLocks, setEtchingFieldLocks] = useState<EtchingFieldLocks>({});
-  const [wetProcessForm, setWetProcessForm] = useState<WetProcessForm>(defaultWetProcessForm);
-  const [wetProcessFieldLocks, setWetProcessFieldLocks] = useState<WetProcessFieldLocks>({});
-  const [sampleSuggestions, setSampleSuggestions] = useState<Sample[]>([]);
-  const [sampleSuggestionsOpen, setSampleSuggestionsOpen] = useState(false);
-  const [sampleSuggesting, setSampleSuggesting] = useState(false);
-  const [scope, setScope] = useState<ProcessSampleLookupResponse | null>(null);
+  return <FlowWorkspace renderStandard={props =>
+    <StandardForm key={props.sample.id + ":" + props.step.id + ":" + props.revision} {...props} />
+  } />;
+}
+
+function StandardForm({ sample: selectedSample, step, operator, performedAt, revision, onSaved }: StandardProps) {
+  const activeStage = step.step_name as ProcessStage;
+  const stepId = step.id;
+  const currentLayerName = step.layer_name;
+  const savedRecord = step.record;
+  const [waferForm, setWaferForm] = useState<WaferForm>(() => fillWaferRecord(savedRecord));
+  const [lithographyForm, setLithographyForm] = useState<LithographyForm>(() =>
+    ({ ...fillLithographyRecord(savedRecord), layer: currentLayerName }));
+  const [lithographySectionState, setLithographySectionState] = useState<LithographySectionState>(() =>
+    savedRecord ? fillLithographySectionState(savedRecord, lithographyForm) : defaultLithographySectionState);
+  const [detectionForm, setDetectionForm] = useState<DetectionForm>(() =>
+    ({ ...fillDetectionRecord(savedRecord), layer: currentLayerName }));
+  const [detectionLocked] = useState(() => savedRecord ? fillDetectionLocked(savedRecord) : false);
+  const [coatingForm, setCoatingForm] = useState<CoatingForm>(() =>
+    ({ ...fillCoatingRecord(savedRecord), layer: currentLayerName }));
+  const [coatingFieldLocks, setCoatingFieldLocks] = useState<CoatingFieldLocks>(() => getCoatingFieldLocks(savedRecord));
+  const [etchingForm, setEtchingForm] = useState<EtchingForm>(() =>
+    ({ ...fillEtchingRecord(savedRecord), layer: currentLayerName }));
+  const [etchingFieldLocks, setEtchingFieldLocks] = useState<EtchingFieldLocks>(() => getEtchingFieldLocks(savedRecord));
+  const [wetProcessForm, setWetProcessForm] = useState<WetProcessForm>(() =>
+    ({ ...fillWetProcessRecord(savedRecord), layer: currentLayerName }));
+  const [wetProcessFieldLocks, setWetProcessFieldLocks] = useState<WetProcessFieldLocks>(() => getWetProcessFieldLocks(savedRecord));
   const [stale, setStale] = useState(false);
-  const [oxidationNotes, setOxidationNotes] = useState("");
-  const requestRef = useRef(0);
-  const stepId = scope?.sample_step_id ?? undefined;
-  const [loading, setLoading] = useState(false);
+  const [oxidationNotes, setOxidationNotes] = useState(String(savedRecord?.details?.notes ?? ""));
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [confirmedLayerName, setConfirmedLayerName] = useState("默认图层");
+  const formDisabled = saving || stale || step.status !== "active";
+  const identity = {
+    id: savedRecord?.id, sample_id: selectedSample.id, sample_step_id: stepId, layer_name: currentLayerName,
+    stage: activeStage, flow_revision: revision, operator: operator.trim(), performed_at: performedAt,
+  };
 
   const isLithography = activeStage === "光刻";
   const isDetection = activeStage === "检测";
@@ -2487,263 +2306,7 @@ export function ProcessRecordPage() {
           ? "镀膜信息"
           : isWetProcess
             ? "湿法信息"
-            : "发料信息";
-
-  const currentLayerName = stepId && scope ? scope.layer_name : normalizeRecordLayer(
-    isLithography
-      ? lithographyForm.layer
-      : isDetection
-        ? detectionForm.layer
-        : isEtching
-        ? etchingForm.layer
-        : isCoating
-          ? coatingForm.layer
-          : isWetProcess
-            ? wetProcessForm.layer
-            : "",
-  );
-  const savedRecordMatchesCurrentScope =
-    Boolean(selectedSample && savedRecord) &&
-    savedRecord?.sample.id === selectedSample?.id &&
-    savedRecord?.stage === activeStage &&
-    normalizeRecordLayer(savedRecord?.layer_name || "") === currentLayerName &&
-    savedRecord?.sample_step_id === scope?.sample_step_id &&
-    savedRecord?.record_no === scope?.record_no;
-  const formDisabled = !selectedSample || !scope || loading || saving || stale ||
-    Boolean(stepId && savedRecord?.status === "submitted");
-
-  function commitLayer(value: string) {
-    const nextLayer = normalizeRecordLayer(value);
-    if (selectedSample && !stepId && nextLayer !== confirmedLayerName) {
-      void loadRecord(selectedSample.sample_uid || selectedSample.sample_display_code, nextLayer);
-    }
-  }
-
-  function getLayerByStage(stage: ProcessStage) {
-    if (stage === "光刻") {
-      return normalizeRecordLayer(lithographyForm.layer);
-    }
-    if (stage === "检测") {
-      return normalizeRecordLayer(detectionForm.layer);
-    }
-    if (stage === "刻蚀") {
-      return normalizeRecordLayer(etchingForm.layer);
-    }
-    if (stage === "镀膜") {
-      return normalizeRecordLayer(coatingForm.layer);
-    }
-    if (stage === "湿法") {
-      return normalizeRecordLayer(wetProcessForm.layer);
-    }
-    return "默认图层";
-  }
-
-  function resetFormByStage(stage: ProcessStage, layerName = "默认图层") {
-    setSavedRecord(null);
-    if (stage === "氧化") {
-      setOxidationNotes("");
-      return;
-    }
-    if (stage === "发料" || stage === "MBE") {
-      setWaferForm(defaultWaferForm);
-      return;
-    }
-    if (stage === "光刻") {
-      setLithographyForm({ ...defaultLithographyForm, layer: layerName === "默认图层" ? "" : layerName });
-      setLithographySectionState(defaultLithographySectionState);
-      return;
-    }
-    if (stage === "检测") {
-      setDetectionForm({ ...defaultDetectionForm, layer: layerName === "默认图层" ? "" : layerName });
-      setDetectionLocked(false);
-      return;
-    }
-    if (stage === "刻蚀") {
-      setEtchingForm({ ...defaultEtchingForm, layer: layerName === "默认图层" ? "" : layerName });
-      setEtchingFieldLocks({});
-      return;
-    }
-    if (stage === "镀膜") {
-      setCoatingForm({ ...defaultCoatingForm, layer: layerName === "默认图层" ? "" : layerName });
-      setCoatingFieldLocks({});
-      return;
-    }
-    if (stage === "湿法") {
-      setWetProcessForm({ ...defaultWetProcessForm, layer: layerName === "默认图层" ? "" : layerName });
-      setWetProcessFieldLocks({});
-    }
-  }
-
-  function applyRecordByStage(stage: ProcessStage, record: ProcessRecord | null, fallbackLayerName = "默认图层") {
-    setSavedRecord(record);
-    if (stage === "氧化") {
-      setOxidationNotes(String(record?.details?.notes ?? ""));
-      return;
-    }
-    if (stage === "发料" || stage === "MBE") {
-      setWaferForm(fillWaferRecord(record));
-      return;
-    }
-    if (stage === "光刻") {
-      const nextLithographyForm = record
-        ? fillLithographyRecord(record)
-        : { ...defaultLithographyForm, layer: fallbackLayerName === "默认图层" ? "" : fallbackLayerName };
-      setLithographyForm(nextLithographyForm);
-      setLithographySectionState(record ? fillLithographySectionState(record, nextLithographyForm) : defaultLithographySectionState);
-      return;
-    }
-    if (stage === "检测") {
-      setDetectionForm(
-        record ? fillDetectionRecord(record) : { ...defaultDetectionForm, layer: fallbackLayerName === "默认图层" ? "" : fallbackLayerName },
-      );
-      setDetectionLocked(record ? fillDetectionLocked(record) : false);
-      return;
-    }
-    if (stage === "刻蚀") {
-      setEtchingForm(
-        record ? fillEtchingRecord(record) : { ...defaultEtchingForm, layer: fallbackLayerName === "默认图层" ? "" : fallbackLayerName },
-      );
-      setEtchingFieldLocks(record ? getEtchingFieldLocks(record) : {});
-      return;
-    }
-    if (stage === "镀膜") {
-      setCoatingForm(
-        record ? fillCoatingRecord(record) : { ...defaultCoatingForm, layer: fallbackLayerName === "默认图层" ? "" : fallbackLayerName },
-      );
-      setCoatingFieldLocks(record ? getCoatingFieldLocks(record) : {});
-      return;
-    }
-    if (stage === "湿法") {
-      setWetProcessForm(
-        record
-          ? fillWetProcessRecord(record)
-          : { ...defaultWetProcessForm, layer: fallbackLayerName === "默认图层" ? "" : fallbackLayerName },
-      );
-      setWetProcessFieldLocks(record ? getWetProcessFieldLocks(record) : {});
-      return;
-    }
-    resetFormByStage(stage, fallbackLayerName);
-  }
-
-  const statusText = useMemo(() => {
-    if (selectedSample) {
-      const recordStatus = savedRecord?.status === "submitted" ? "已提交" : "待提交";
-      const infoLabel = activeStage === "氧化" ? "氧化信息" : isLithography
-        ? "光刻信息"
-        : isDetection
-          ? "检测信息"
-          : isEtching
-            ? "刻蚀信息"
-            : isCoating
-              ? "镀膜信息"
-              : isWetProcess
-                ? "湿法信息"
-                : "硅片信息";
-      return `当前：${activeStage}段 · 已找到建档样品 · ${recordStatus}${infoLabel}`;
-    }
-    return `当前：${activeStage}段 · 请输入样品编号查询`;
-  }, [activeStage, isCoating, isDetection, isEtching, isLithography, isWetProcess, savedRecord?.status, selectedSample]);
-
-  async function loadSampleSuggestions(keyword: string, openWhenDone = false) {
-    const requestId = sampleSuggestionRequestRef.current + 1;
-    sampleSuggestionRequestRef.current = requestId;
-    setSampleSuggesting(true);
-    try {
-      const rows = await getProcessSampleSuggestions(keyword, activeStage);
-      if (requestId !== sampleSuggestionRequestRef.current) {
-        return;
-      }
-      setSampleSuggestions(rows);
-      if (openWhenDone) {
-        setSampleSuggestionsOpen(rows.length > 0);
-      }
-    } catch {
-      if (requestId !== sampleSuggestionRequestRef.current) {
-        return;
-      }
-      setSampleSuggestions([]);
-      if (openWhenDone) {
-        setSampleSuggestionsOpen(false);
-      }
-    } finally {
-      if (requestId === sampleSuggestionRequestRef.current) {
-        setSampleSuggesting(false);
-      }
-    }
-  }
-
-  useEffect(() => {
-    const keyword = query.trim();
-    let cancelled = false;
-    setSampleSuggesting(true);
-    const timer = window.setTimeout(async () => {
-      const requestId = sampleSuggestionRequestRef.current + 1;
-      sampleSuggestionRequestRef.current = requestId;
-      try {
-        const rows = await getProcessSampleSuggestions(keyword, activeStage);
-        if (!cancelled && requestId === sampleSuggestionRequestRef.current) {
-          setSampleSuggestions(rows);
-        }
-      } catch {
-        if (!cancelled && requestId === sampleSuggestionRequestRef.current) {
-          setSampleSuggestions([]);
-          setSampleSuggestionsOpen(false);
-        }
-      } finally {
-        if (!cancelled && requestId === sampleSuggestionRequestRef.current) {
-          setSampleSuggesting(false);
-        }
-      }
-    }, keyword ? 220 : 80);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [activeStage, query]);
-
-  useEffect(() => {
-    function handlePointerDown(event: PointerEvent) {
-      if (lookupRef.current && !lookupRef.current.contains(event.target as Node)) {
-        setSampleSuggestionsOpen(false);
-      }
-    }
-
-    window.addEventListener("pointerdown", handlePointerDown);
-    return () => window.removeEventListener("pointerdown", handlePointerDown);
-  }, []);
-
-  async function loadRecord(text: string, layer = getLayerByStage(activeStage)) {
-    const request = ++requestRef.current;
-    setLoading(true);
-    setError("");
-    setMessage("");
-    setSampleSuggestionsOpen(false);
-    setScope(null);
-    setStale(false);
-    try {
-      const result = await lookupProcessSample(text, activeStage, { layer_name: layer });
-      if (request !== requestRef.current) return;
-      setSelectedSample(result.sample);
-      setConfirmedLayerName(result.layer_name);
-      setScope(result);
-      applyRecordByStage(activeStage, result.record, result.layer_name);
-      setMessage(`已关联建档样品，${activeStage}信息将保存到该样品下。`);
-    } catch (e) {
-      if (request !== requestRef.current) return;
-      setSelectedSample(null);
-      resetFormByStage(activeStage);
-      setError(e instanceof Error ? e.message : "样品查询失败");
-    } finally {
-      if (request === requestRef.current) setLoading(false);
-    }
-  }
-
-  function applySample(sample: Sample) {
-    const text = sample.sample_display_code || sample.sample_uid || sample.name;
-    setQuery(text);
-    return loadRecord(text);
-  }
+            : activeStage + "信息";
 
   async function reportSaveError(e: unknown) {
     if (!(e instanceof ApiError && e.status === 409 && selectedSample && stepId)) {
@@ -2763,16 +2326,14 @@ export function ProcessRecordPage() {
   }
 
   async function handleSave(status: ProcessRecordStatus) {
-    if (!selectedSample || !scope || formDisabled) {
-      setError("请先查询并关联建档样品");
+    if (!operator.trim() || formDisabled) {
+      setError("请填写操作人并核对当前工步");
       return;
     }
 
     setSaving(true);
     setError("");
-    setMessage("");
     try {
-      setConfirmedLayerName(currentLayerName);
       const processDetails = isLithography
         ? {
             ...lithographyForm,
@@ -2798,14 +2359,8 @@ export function ProcessRecordPage() {
                   ...wetProcessForm,
                   stageStatus: getWetProcessStageStatus(wetProcessForm),
                 };
-      const record = await saveProcessRecord({
-        ...(savedRecordMatchesCurrentScope ? { id: savedRecord?.id } : {}),
-        sample_id: selectedSample.id,
-        stage: activeStage,
-        layer_name: currentLayerName,
-        sample_step_id: stepId,
-        record_no: scope.record_no,
-        record_label: `第${scope.record_no}次记录`,
+      await saveProcessRecord({
+        ...identity,
         status,
         ...(isLithography || isDetection || isEtching || isCoating || isWetProcess
           ? {
@@ -2814,24 +2369,11 @@ export function ProcessRecordPage() {
               wafer_thickness: "",
               details: processDetails as unknown as Record<string, unknown>,
             }
-          : activeStage === "氧化"
-            ? { ...defaultWaferForm, details: { notes: oxidationNotes } }
+          : activeStage === "氧化" || activeStage === "MBE"
+            ? { ...waferForm, details: { ...savedRecord?.details, notes: oxidationNotes } }
             : waferForm),
       });
-      setSavedRecord(record);
-      if (isDetection && status === "submitted") {
-        setDetectionLocked(true);
-      }
-      if (isCoating) {
-        setCoatingFieldLocks(getCoatingFieldLocks(record));
-      }
-      if (isEtching) {
-        setEtchingFieldLocks(getEtchingFieldLocks(record));
-      }
-      if (isWetProcess) {
-        setWetProcessFieldLocks(getWetProcessFieldLocks(record));
-      }
-      setMessage(status === "submitted" ? `${activeStage}信息已提交。` : "草稿已保存。");
+      onSaved();
     } catch (saveError) {
       await reportSaveError(saveError);
     } finally {
@@ -2843,8 +2385,8 @@ export function ProcessRecordPage() {
     nextSectionState?: LithographySectionState,
     nextLithographyForm: LithographyForm = lithographyForm,
   ) {
-    if (!selectedSample || !scope || formDisabled) {
-      setError("请先查询并关联建档样品");
+    if (!operator.trim() || formDisabled) {
+      setError("请填写操作人并核对当前工步");
       return null;
     }
 
@@ -2855,25 +2397,16 @@ export function ProcessRecordPage() {
 
     setSaving(true);
     setError("");
-    setMessage("");
     try {
-      setConfirmedLayerName(normalizeRecordLayer(nextLithographyForm.layer));
       const record = await saveProcessRecord({
-        ...(savedRecordMatchesCurrentScope && activeStage === "光刻" ? { id: savedRecord?.id } : {}),
-        sample_id: selectedSample.id,
-        stage: "光刻",
-        layer_name: normalizeRecordLayer(nextLithographyForm.layer),
-        sample_step_id: stepId,
-        record_no: scope.record_no,
-        record_label: `第${scope.record_no}次记录`,
+        ...identity,
         status: "draft",
         substrate_type: "",
         resistance_type: "",
         wafer_thickness: "",
         details: details as unknown as Record<string, unknown>,
       });
-      setSavedRecord(record);
-      setMessage("草稿已保存。");
+      onSaved();
       return record;
     } catch (saveError) {
       await reportSaveError(saveError);
@@ -2906,28 +2439,11 @@ export function ProcessRecordPage() {
   }
 
   function updateLithography<K extends keyof LithographyForm>(key: K, value: LithographyForm[K]) {
-    if (key === "layer") {
-      const nextLayer = normalizeRecordLayer(String(value));
-      setLithographyForm({ ...defaultLithographyForm, layer: nextLayer === "默认图层" ? "" : String(value) });
-      if (nextLayer !== confirmedLayerName) {
-        setSavedRecord(null);
-        setLithographySectionState(defaultLithographySectionState);
-      }
-      return;
-    }
     setLithographyForm((current) => ({ ...current, [key]: value }));
   }
 
   function updateDetection<K extends keyof Omit<DetectionForm, "points">>(key: K, value: DetectionForm[K]) {
     setDetectionForm((current) => {
-      if (key === "layer") {
-        const nextLayer = normalizeRecordLayer(String(value));
-        if (nextLayer !== confirmedLayerName) {
-          setSavedRecord(null);
-          setDetectionLocked(false);
-        }
-        return { ...defaultDetectionForm, layer: nextLayer === "默认图层" ? "" : String(value) };
-      }
       if (key === "tool") {
         const template = detectionMachineTemplates.find((item) => item.name === value);
         return {
@@ -2954,15 +2470,6 @@ export function ProcessRecordPage() {
   }
 
   function updateCoating<K extends keyof CoatingForm>(key: K, value: CoatingForm[K]) {
-    if (key === "layer") {
-      const nextLayer = normalizeRecordLayer(String(value));
-      setCoatingForm({ ...defaultCoatingForm, layer: nextLayer === "默认图层" ? "" : String(value) });
-      if (nextLayer !== confirmedLayerName) {
-        setSavedRecord(null);
-        setCoatingFieldLocks({});
-      }
-      return;
-    }
     if (key === "machineTemplate") {
       setCoatingForm((current) => ({ ...defaultCoatingForm, layer: current.layer, machineTemplate: String(value) }));
       setCoatingFieldLocks({});
@@ -2972,15 +2479,6 @@ export function ProcessRecordPage() {
   }
 
   function updateEtching(key: keyof EtchingForm, value: string) {
-    if (key === "layer") {
-      const nextLayer = normalizeRecordLayer(value);
-      setEtchingForm({ ...defaultEtchingForm, layer: nextLayer === "默认图层" ? "" : value });
-      if (nextLayer !== confirmedLayerName) {
-        setSavedRecord(null);
-        setEtchingFieldLocks({});
-      }
-      return;
-    }
     if (key === "machineTemplate") {
       setEtchingForm((current) => ({ ...defaultEtchingForm, layer: current.layer, machineTemplate: value }));
       setEtchingFieldLocks({});
@@ -2990,15 +2488,6 @@ export function ProcessRecordPage() {
   }
 
   function updateWetProcess<K extends keyof WetProcessForm>(key: K, value: WetProcessForm[K]) {
-    if (key === "layer") {
-      const nextLayer = normalizeRecordLayer(String(value));
-      setWetProcessForm({ ...defaultWetProcessForm, layer: nextLayer === "默认图层" ? "" : String(value) });
-      if (nextLayer !== confirmedLayerName) {
-        setSavedRecord(null);
-        setWetProcessFieldLocks({});
-      }
-      return;
-    }
     if (key === "processTemplate") {
       setWetProcessForm((current) => ({
         ...current,
@@ -3011,117 +2500,21 @@ export function ProcessRecordPage() {
     setWetProcessForm((current) => ({ ...current, [key]: value }));
   }
 
-  function handleStageChange(stage: ProcessStage) {
-    setActiveStage(stage);
-    setQuery("");
-    setSelectedSample(null);
-    setError("");
-    setMessage("");
-    const layerName = stage === "发料" ? "默认图层" : "";
-    resetFormByStage(stage, layerName || "默认图层");
-    setConfirmedLayerName(layerName);
-    requestRef.current++;
-    setScope(null);
-    setStale(false);
-    setLoading(false);
-  }
-
   return (
     <section className="process-record-page">
-      <div className="process-stage-tabs" aria-label="工艺段">
-        {processTabs.map((tab) => (
-          <button
-            className={`process-stage-tab${tab === activeStage ? " active" : ""}`}
-            key={tab}
-            type="button"
-            disabled={saving}
-            onClick={() => handleStageChange(tab)}
-          >
-            {tab}
-          </button>
-        ))}
-        <span className="process-stage-status">{statusText}</span>
-      </div>
-
-      <section className="panel process-lookup-panel">
-        <header className="process-lookup-header">
-          <h3>样品查找</h3>
-          <span>查询建档样品，提交内容将关联到该样品下</span>
-        </header>
-        <div className="process-lookup-form process-lookup-form-compact">
-          <label className="process-record-field process-sample-combobox" ref={lookupRef}>
-            <span>样品编号</span>
-            <input
-              autoComplete="off"
-              value={query}
-              disabled={saving}
-              onBlur={() => window.setTimeout(() => setSampleSuggestionsOpen(false), 120)}
-              onChange={(event) => {
-                requestRef.current++;
-                setLoading(false);
-                setScope(null);
-                setQuery(event.target.value);
-                setSelectedSample(null);
-                setSavedRecord(null);
-                setMessage("");
-                setError("");
-                setSampleSuggestionsOpen(true);
-              }}
-              onFocus={() => {
-                setSampleSuggestionsOpen(true);
-                void loadSampleSuggestions(query.trim(), true);
-              }}
-            />
-            {sampleSuggestionsOpen && (
-              <SuggestionPopover
-                loading={sampleSuggesting}
-                suggestions={sampleSuggestions.map((sample) => sample.sample_display_code || sample.name)}
-                onPick={(value) => {
-                  const sample = sampleSuggestions.find(
-                    (item) => (item.sample_display_code || item.name) === value,
-                  );
-                  if (sample) {
-                    void applySample(sample);
-                  }
-                }}
-              />
-            )}
-          </label>
-          <ReadonlyField label="样品UID" value={selectedSample?.sample_uid || "查询后自动带出"} />
-          <div className="process-lookup-actions">
-            <span className="process-button-label-spacer" aria-hidden="true" />
-            <div className="process-lookup-button-row">
-              <button disabled={loading || saving} type="button" onClick={() => void loadRecord(query)}>
-                {loading ? "查询中" : "查询样品"}
-              </button>
-            </div>
-          </div>
-        </div>
-        {(message || error) && (
-          <p className={`process-inline-message${error ? " error" : ""}`}>{error || message}</p>
-        )}
-      </section>
-
+      {error && <p role="alert" className="process-inline-message error">{error}</p>}
       <section className="panel process-entry-panel">
         <header className="process-entry-header">
           <h3>{currentRecordLabel}</h3>
-          {scope?.sample_step_id && (
-            <span>{scope.layer_name} 第 {scope.step_sequence_no} 步（第 {scope.record_no} 次记录）</span>
-          )}
+          <span>{currentLayerName} · 工步 #{stepId}</span>
           <span>
             关联样品：{sampleLabel(selectedSample)} / {selectedSample?.sample_uid || "未查询"}
           </span>
         </header>
 
-        {scope?.legacy_records?.map((item) => (
-          <details key={item.id}>
-            <summary>历史记录 {item.record_no}（未核验，只读）</summary>
-            <pre>{JSON.stringify(item, null, 2)}</pre>
-          </details>
-        ))}
         {activeStage === "氧化" ? (
           <label className="process-record-field">
-            <span>氧化工艺记录</span>
+            <span>{activeStage}工艺记录</span>
             <textarea disabled={formDisabled} value={oxidationNotes}
               onChange={(e) => setOxidationNotes(e.target.value)} />
           </label>
@@ -3129,10 +2522,8 @@ export function ProcessRecordPage() {
           <LithographyFormView
             disabled={formDisabled}
             form={lithographyForm}
-            sampleId={selectedSample?.id}
             sectionState={lithographySectionState}
             onChange={updateLithography}
-            onLayerCommit={stepId ? undefined : commitLayer}
             onEditSection={handleEditLithographySection}
             onSaveSection={handleSaveLithographySection}
           />
@@ -3141,9 +2532,7 @@ export function ProcessRecordPage() {
             disabled={formDisabled}
             form={detectionForm}
             locked={detectionLocked}
-            sampleId={selectedSample?.id}
             onChange={updateDetection}
-            onLayerCommit={stepId ? undefined : commitLayer}
             onPointChange={updateDetectionPoint}
           />
         ) : isCoating ? (
@@ -3151,30 +2540,27 @@ export function ProcessRecordPage() {
             disabled={formDisabled}
             form={coatingForm}
             lockedFields={coatingFieldLocks}
-            sampleId={selectedSample?.id}
             onChange={updateCoating}
-            onLayerCommit={stepId ? undefined : commitLayer}
           />
         ) : isWetProcess ? (
           <WetProcessFormView
             disabled={formDisabled}
             form={wetProcessForm}
             lockedFields={wetProcessFieldLocks}
-            sampleId={selectedSample?.id}
             onChange={updateWetProcess}
-            onLayerCommit={stepId ? undefined : commitLayer}
           />
         ) : isEtching ? (
           <EtchingFormView
             disabled={formDisabled}
             form={etchingForm}
             lockedFields={etchingFieldLocks}
-            sampleId={selectedSample?.id}
             onChange={updateEtching}
-            onLayerCommit={stepId ? undefined : commitLayer}
           />
         ) : (
           <div className="process-entry-body">
+            {activeStage === "MBE" && <label className="process-record-field">MBE 工艺记录
+              <textarea disabled={formDisabled} value={oxidationNotes} onChange={e=>setOxidationNotes(e.target.value)} />
+            </label>}
             <h4>硅片信息</h4>
             <div className="process-grid process-wafer-grid">
               {waferFields.map((field) => (
@@ -3199,7 +2585,7 @@ export function ProcessRecordPage() {
                   hour: "2-digit",
                   minute: "2-digit",
                 })}`
-              : `查询样品后可保存${activeStage}信息；已完成步骤会锁定为只读状态`}
+              : `保存草稿不会推进路线，提交后进入下一步`}
           </span>
           <div className="process-footer-actions">
             <button

@@ -61,3 +61,16 @@
 @media (max-width: 720px) {
   .sp-layout { grid-template-columns: minmax(0, 1fr); }
 }
+.sp-group, .sp-links { display: grid; gap: 8px; min-width: 0; }
+.sp-links { margin-top: 14px; }
+.sp-links a { display: block; }
+.sp-work a { color: var(--primary-dark); text-underline-offset: 3px; }
+.sp-legend { display: flex; gap: 6px 12px; flex-wrap: wrap; margin-block: 12px; }
+.sp-legend span { font-size: 12px; display: flex; align-items: center; gap: 4px; }
+.sp-legend i { width: 11px; height: 11px; border-radius: 50%; background: #899b98; }
+.sp-work .sp-clear { background: var(--primary); }
+.sp-work .sp-defect { background: var(--accent); }
+.sp-work .sp-uncovered { background: #fff; box-shadow: 0 0 0 1px #899b98; }
+.sp-work .sp-failed { background: var(--danger); }
+.sp-work .sp-unknown { background: #575b96; }
+.sp-work .sp-mixed { background: repeating-linear-gradient(45deg, var(--accent) 0 3px, var(--primary) 3px 6px); }

@@ -53,7 +53,7 @@ function SampleDetails({ sample, source }: { sample: HandoffSample; source: Sour
   return (
     <div className="handoff-details">
       <strong>{sample.sample_uid || sample.sample_display_code} · {source === "files" ? "表征文件" : "手录及导入数值"}</strong>
-      <span> 已显示 {records.length} 条，每类最多显示最近 1000 条。</span>
+      <span> 已显示 {records.length} 条。数值明细最多显示最近 1000 条。</span>
       {total !== records.length && <span>汇总为 {total} 条，可刷新核对。</span>}
       {downloadError && <div role="alert">{downloadError}</div>}
       {records.map((row) => (
@@ -163,6 +163,7 @@ export function ProjectHandoff() {
                 仅看工步待核对
               </label>
               <button type="button" className="ghost-button" onClick={() => filter([], "", false)}>重置</button>
+              {visible && visible.length > 0 && <Link to={`/research?tab=reports&sample_id=${visible[0].sample_id}&sample_ids=${visible.map(r => r.sample_id).join(",")}`}>比较当前范围</Link>}
               {projects.map((project) => (
                 <button type="button" key={project} aria-label={`移除项目 ${project}`}
                   onClick={() => filter(projects.filter((code) => code !== project), query, pending)}>
@@ -200,7 +201,8 @@ export function ProjectHandoff() {
                           <td>{detailButton(row, "values")}</td>
                           <td>目录 {row.performance_count} · Chip {row.chip_count}
                             <small>{row.run_count ? `终测 ${row.run_count} 轮` : "终测暂无记录"}</small></td>
-                          <td><Link to={`/research?sample_id=${row.sample_id}`}>研发记录</Link>
+                          <td><Link to={`/process-records?sample_id=${row.sample_id}`}>样品 Flow</Link>
+                            <small><Link to={`/research?sample_id=${row.sample_id}`}>研发记录</Link></small>
                             <small><Link to={`/raw-data?sample_id=${row.sample_id}`}>查看档案</Link></small></td>
                         </tr>
                         {detail?.id === row.sample_id && (
@@ -214,7 +216,7 @@ export function ProjectHandoff() {
                 </table>
               </div>
             )}
-            <p>工步待核对指已提交但未绑定 MES 的记录。性能目录数不代表终测轮次。档案页最多显示最近 500 项。</p>
+            <p>工步待核对指已提交但未绑定 MES 的记录。性能目录数不代表终测轮次。按样品打开档案可查看全部来源。</p>
           </>
         )}
     </section>
