@@ -8,6 +8,7 @@ import {
 import { parseCsvFile as parseCsvFileFromUtil } from "../utils/csvImport";
 import { buildSearchText, normalizeFilterValue } from "../utils/searchUtils";
 import type {
+  BulkCreateResult,
   CsvImportRecord,
   TestDataListParams,
   TestDataPayload,
@@ -27,7 +28,7 @@ type TestDataStoreState = {
   refreshTestData: () => Promise<void>;
   createTestData: (payload: TestDataPayload) => Promise<TestDataRecord>;
   deleteTestData: (recordId: number) => Promise<void>;
-  importCsvRecords: (records: CsvImportRecord[]) => Promise<void>;
+  importCsvRecords: (records: CsvImportRecord[]) => Promise<BulkCreateResult>;
 };
 
 const DEFAULT_FILTERS: TestDataFilters = {
@@ -143,8 +144,9 @@ export function useTestDataStore(): TestDataStoreState {
       setError("");
 
       try {
-        await importTestDataCsv(records);
+        const result = await importTestDataCsv(records);
         await refreshTestData();
+        return result;
       } catch (err) {
         const message = err instanceof Error ? err.message : "CSV 导入失败";
         setError(message);

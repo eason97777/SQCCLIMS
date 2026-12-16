@@ -3,10 +3,10 @@ from pathlib import Path
 
 import app.config as config
 from app.archive import archive_file
-from app.backup import backup_database
 from app.db import connect_db, db_session, record_deletion
 from app.features.samples import get_sample_row
-from app.storage import remove_stored_path, resolve_data_path, save_uploaded_file, storage_path_for
+from app.deletion import remove_files, require_delete_checkpoint
+from app.storage import resolve_data_path, save_uploaded_file, storage_path_for
 from app.validation import now_iso, optional_text, row_dict, rows_dict, safe_path_part
 
 
@@ -327,15 +327,16 @@ def create_characterization_files(fields, files):
     return {"inserted": len(created), "ids": created, "collection_id": collection["id"]}
 
 def delete_characterization_file(file_id):
-    # Strong-tier delete: snapshot the DB before opening the delete transaction.
-    backup_database()
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM characterization_files WHERE id = ?", (file_id,)).fetchone()
         if row is None:
             raise LookupError("characterization file not found")
+        target = resolve_data_path(row["storage_path"])
+        require_delete_checkpoint([target])
         record_deletion(conn, "characterization_files", row)
         conn.execute("DELETE FROM characterization_files WHERE id = ?", (file_id,))
-    remove_stored_path(row["storage_path"])
+    remove_files([target])
     return {"deleted": file_id}
 
 def get_characterization_file(file_id):

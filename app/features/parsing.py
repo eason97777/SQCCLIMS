@@ -2,8 +2,8 @@ import json
 import math
 import re
 
-from parsers.cd_template_parser import parse_cd_template_csv
-from parsers.resistance_csv_parser import parse_resistance_csv
+from parsers.cd_template_parser import PARSER_VERSION as CD_VERSION, parse_cd_template_csv
+from parsers.resistance_csv_parser import PARSER_VERSION as RESISTANCE_VERSION, parse_resistance_csv
 
 import app.config as config
 from app.db import db_session
@@ -454,13 +454,13 @@ def parse_raw_data(raw_data_id, payload=None):
 
         if raw_data["data_type"] == "resistance":
             parser_name = requested_parser_name or "resistance_csv_parser"
-            parser_version = "0.1.0"
+            parser_version = RESISTANCE_VERSION
             parse_func = parse_resistance_csv
             if parser_name != "resistance_csv_parser":
                 raise ValueError("resistance raw data only supports resistance_csv_parser")
         elif raw_data["data_type"] == "cd_sem":
             parser_name = requested_parser_name or "cd_template_parser"
-            parser_version = "0.1.0"
+            parser_version = CD_VERSION
             parse_func = parse_cd_template_csv
             if parser_name != "cd_template_parser":
                 raise ValueError("cd_sem raw data only supports cd_template_parser")

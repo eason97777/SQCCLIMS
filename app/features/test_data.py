@@ -1,6 +1,4 @@
-
 from app.db import db_session, record_deletion
-from app.features.samples import sample_exists
 from app.validation import now_iso, optional_text, parse_float, require_text, row_dict, rows_dict
 
 
@@ -37,23 +35,52 @@ def get_test_data(query_params):
     with db_session() as conn:
         return rows_dict(conn.execute(sql, args).fetchall())
 
-def normalize_test_record(conn, payload):
-    sample_id = payload.get("sample_id")
-    sample_code = optional_text(payload, "sample_code")
-    if sample_id in ("", None):
-        if not sample_code:
-            raise ValueError("sample_id or sample_code is required")
-        row = conn.execute("SELECT id FROM samples WHERE sample_code = ?", (sample_code,)).fetchone()
-        if row is None:
-            raise ValueError(f"sample_code not found: {sample_code}")
-        sample_id = row["id"]
+
+def resolve_test_sample_id(conn, payload):
+    """A project code can name several samples. Never choose the first one."""
+    if not isinstance(payload, dict):
+        raise ValueError("测试记录必须为对象")
+    raw_id = payload.get("sample_id")
+    for field in ("sample_uid", "sample_code"):
+        if payload.get(field) is not None and not isinstance(payload[field], str):
+            raise ValueError(f"{field} 必须为文本")
+    uid = optional_text(payload, "sample_uid")
+    code = optional_text(payload, "sample_code")
+    if raw_id not in ("", None):
+        digits = str(raw_id).strip()
+        if not digits.isascii() or not digits.isdecimal() or len(digits) > 19:
+            raise ValueError("sample_id 必须为正整数")
+        sample_id = int(digits)
+        if not 0 < sample_id <= 2**63 - 1:
+            raise ValueError("sample_id 超出有效范围")
+        row = conn.execute(
+            "SELECT id, sample_uid, sample_code FROM samples WHERE id = ?", (sample_id,)
+        ).fetchone()
+    elif uid:
+        row = conn.execute(
+            "SELECT id, sample_uid, sample_code FROM samples WHERE sample_uid = ?", (uid,)
+        ).fetchone()
+    elif code:
+        matches = conn.execute(
+            "SELECT id FROM samples WHERE sample_code = ? LIMIT 2", (code,)
+        ).fetchall()
+        if len(matches) > 1:
+            raise ValueError("项目编号对应多个样品，请提供 sample_id 或 sample_uid")
+        if not matches:
+            raise ValueError("未找到该项目编号对应的样品")
+        return matches[0]["id"]
     else:
-        try:
-            sample_id = int(sample_id)
-        except (TypeError, ValueError):
-            raise ValueError("sample_id must be numeric")
-        if not sample_exists(conn, sample_id):
-            raise ValueError("sample_id not found")
+        raise ValueError("请提供 sample_id、sample_uid 或唯一对应样品的 sample_code")
+
+    if row is None:
+        raise ValueError("未找到指定的样品")
+    if (uid and uid != row["sample_uid"]) or (code and code != row["sample_code"]):
+        raise ValueError("样品标识与项目编号或其他标识不一致")
+    return row["id"]
+
+
+def normalize_test_record(conn, payload):
+    sample_id = resolve_test_sample_id(conn, payload)
 
     measured_at = optional_text(payload, "measured_at") or now_iso()
     value = parse_float(payload.get("numeric_value"), "numeric_value")
@@ -75,6 +102,8 @@ def normalize_test_record(conn, payload):
 
 def create_test_data(payload):
     with db_session() as conn:
+        # Keep identity resolution and insertion in the same write transaction.
+        conn.execute("BEGIN IMMEDIATE")
         record = normalize_test_record(conn, payload)
         cursor = conn.execute(
             """
@@ -109,6 +138,7 @@ def bulk_create_test_data(payload):
     inserted = []
     errors = []
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         for index, raw in enumerate(records, start=1):
             try:
                 record = normalize_test_record(conn, raw)
@@ -126,7 +156,7 @@ def bulk_create_test_data(payload):
                     record,
                 )
                 inserted.append(cursor.lastrowid)
-            except Exception as exc:
+            except ValueError as exc:
                 errors.append({"row": index, "message": str(exc)})
 
     return {"inserted": len(inserted), "errors": errors}

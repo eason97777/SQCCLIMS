@@ -2,10 +2,10 @@ import uuid
 
 import app.config as config
 from app.archive import archive_file
-from app.backup import backup_database
 from app.db import db_session, record_deletion
 from app.features.samples import get_sample_row
-from app.storage import remove_stored_path, resolve_data_path, save_uploaded_file, storage_path_for
+from app.deletion import remove_files, require_delete_checkpoint
+from app.storage import resolve_data_path, save_uploaded_file, storage_path_for
 from app.validation import now_iso, optional_text, require_text, row_dict, rows_dict, safe_path_part
 
 
@@ -164,13 +164,16 @@ def create_performance_dataset(fields, files):
         )
 
 def delete_performance_dataset(dataset_id):
-    # Strong-tier delete: snapshot the DB before opening the delete transaction.
-    backup_database()
     with db_session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM performance_datasets WHERE id = ?", (dataset_id,)).fetchone()
         if row is None:
             raise LookupError("performance dataset not found")
+        paths = [resolve_data_path(file["storage_path"]) for file in conn.execute(
+            "SELECT storage_path FROM performance_dataset_files WHERE dataset_id = ?", (dataset_id,)
+        )]
+        require_delete_checkpoint(paths)
         record_deletion(conn, "performance_datasets", row)
         conn.execute("DELETE FROM performance_datasets WHERE id = ?", (dataset_id,))
-    remove_stored_path(row["storage_dir"])
+    remove_files(paths)
     return {"deleted": dataset_id}

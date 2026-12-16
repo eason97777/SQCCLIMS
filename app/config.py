@@ -42,8 +42,8 @@ RAW_DATA_TYPES = {
     "instrument_folder": {"label": "仪器原始目录", "category": "folder"},
     "generic_file": {"label": "通用文件", "category": "other"},
     # Spec 004 Phase 2: performance datasets surface as an artifact type (files
-    # only, no parser). New performance uploads write raw_data as this type;
-    # legacy performance_datasets rows surface via the `artifacts` view.
+    # only, no parser). The performance uploader writes performance_datasets;
+    # the artifacts view projects those rows with this type.
     "performance": {"label": "性能数据集", "category": "performance"},
 }
 

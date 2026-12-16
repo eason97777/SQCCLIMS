@@ -6,7 +6,7 @@ import { TestDataFilter } from "../components/testData/TestDataFilter";
 import { TestDataTable } from "../components/testData/TestDataTable";
 import { parseCsvFile, useTestDataStore } from "../stores/testDataStore";
 import type { Sample } from "../types/sample";
-import type { TestDataPayload, TestDataRecord } from "../types/testData";
+import type { BulkCreateResult, TestDataPayload, TestDataRecord } from "../types/testData";
 
 export function TestDataPage() {
   const {
@@ -25,7 +25,7 @@ export function TestDataPage() {
   const [samplesLoading, setSamplesLoading] = useState(true);
   const [samplesError, setSamplesError] = useState("");
   const [localError, setLocalError] = useState("");
-  const [importMessage, setImportMessage] = useState("");
+  const [importResult, setImportResult] = useState<BulkCreateResult | null>(null);
 
   const pageError = useMemo(
     () => localError || error || samplesError,
@@ -64,7 +64,7 @@ export function TestDataPage() {
 
   async function handleCreate(payload: TestDataPayload) {
     setLocalError("");
-    setImportMessage("");
+    setImportResult(null);
 
     try {
       await createTestData(payload);
@@ -80,7 +80,7 @@ export function TestDataPage() {
     }
 
     setLocalError("");
-    setImportMessage("");
+    setImportResult(null);
 
     try {
       await deleteTestData(record.id);
@@ -91,12 +91,11 @@ export function TestDataPage() {
 
   async function handleImport(file: File) {
     setLocalError("");
-    setImportMessage("");
+    setImportResult(null);
 
     try {
       const records = await parseCsvFile(file);
-      await importCsvRecords(records);
-      setImportMessage(`CSV 导入完成：成功提交 ${records.length} 行。`);
+      setImportResult(await importCsvRecords(records));
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "CSV 导入失败");
     }
@@ -115,9 +114,19 @@ export function TestDataPage() {
         </section>
       ) : null}
 
-      {importMessage ? (
-        <section className="panel panel-section-spacing">
-          <div className="empty-row">{importMessage}</div>
+      {importResult ? (
+        <section className="panel panel-section-spacing" role="status">
+          <p>CSV 导入完成，已写入 {importResult.inserted} 条，失败 {importResult.errors.length} 条。</p>
+          {importResult.errors.length > 0 && (
+            <details open>
+              <summary>仅重试失败记录。序号不含表头和空行。</summary>
+              <ul>
+                {importResult.errors.map(({ row, message }) => (
+                  <li key={row}>第 {row} 条记录，{message}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </section>
       ) : null}
 

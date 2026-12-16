@@ -7,7 +7,7 @@ from app.validation import now_iso, optional_text, parse_float, row_dict, rows_d
 
 
 def fetch_processing_source(conn, sample_id=None, metric_name=None):
-    where = []
+    where = ["(m.source = 'manual' OR (a.id IS NOT NULL AND (a.file_id IS NULL OR a.id = a.latest_id)))"]
     args = []
     if sample_id:
         where.append("m.sample_id = ?")
@@ -19,7 +19,25 @@ def fetch_processing_source(conn, sample_id=None, metric_name=None):
     return rows_dict(
         conn.execute(
             f"""
+            -- Only a verified file reference identifies a repeat parse. Never
+            -- deduplicate by numeric value, filename or file content alone.
+            WITH batches AS (
+                SELECT p.id, p.raw_data_id, p.sample_id, f.id AS file_id
+                FROM parsed_data p
+                LEFT JOIN raw_data_files f
+                  ON f.raw_data_id = p.raw_data_id
+                 AND f.id = CASE WHEN json_valid(p.summary_json)
+                                 THEN json_extract(p.summary_json, '$.source_file.file_id') END
+                WHERE p.parsed_status = 'success'
+            ), active AS (
+                SELECT *, max(id) OVER (
+                    PARTITION BY sample_id, raw_data_id, file_id
+                ) AS latest_id
+                FROM batches
+            )
             SELECT
+                a.id AS parsed_data_id,
+                a.file_id AS input_file_id,
                 m.source,
                 m.source_row_id,
                 m.sample_id,
@@ -35,6 +53,8 @@ def fetch_processing_source(conn, sample_id=None, metric_name=None):
                 s.name AS sample_name
             FROM measurements m
             JOIN samples s ON s.id = m.sample_id
+            LEFT JOIN parsed_records pr ON m.source = 'parsed' AND pr.id = m.source_row_id
+            LEFT JOIN active a ON a.id = pr.parsed_data_id AND a.sample_id = m.sample_id
             {where_sql}
             ORDER BY m.metric_name, m.measured_at, m.source, m.source_row_id
             """,
@@ -172,7 +192,7 @@ def run_processing(payload):
     with db_session() as conn:
         if sample_id and not sample_exists(conn, sample_id):
             raise ValueError("sample_id not found")
-        rows = fetch_processing_source(conn, sample_id=sample_id, metric_name=None if method == "qc" else metric_name)
+        rows = fetch_processing_source(conn, sample_id=sample_id, metric_name=metric_name)
         if not rows:
             raise ValueError("no test data available for processing")
 
@@ -186,6 +206,10 @@ def run_processing(payload):
             raise ValueError("unsupported processing method")
 
         result["source_count"] = len(rows)
+        result["parsed_data_ids"] = sorted({r["parsed_data_id"] for r in rows if r["source"] == "parsed"})
+        result["unverified_batch_ids"] = sorted({
+            r["parsed_data_id"] for r in rows if r["source"] == "parsed" and r["input_file_id"] is None
+        })
         result["scope"] = {"sample_id": sample_id, "metric_name": metric_name or ""}
 
         cursor = conn.execute(
