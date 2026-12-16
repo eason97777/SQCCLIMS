@@ -1,6 +1,9 @@
 # Domain Model Review
 
-> **Status:** advisory / descriptive · **Date:** 2026-07-06
+> **Historical review, 2026-07-06.** This describes the system before 004.
+> Migration 007 now feeds Analysis from both numeric sources. Migration 008
+> adds a file list view. Check [project status](../PROJECT_STATUS.md) for UI delivery
+> and the [analysis model](ANALYSIS_MODEL.md) for the Chip-level target.
 >
 > This does not mandate a refactor. It names how today's blocks are positioned,
 > defines the boundaries the code leaves implicit, and gives a north-star model

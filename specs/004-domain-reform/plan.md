@@ -5,16 +5,15 @@
 > testing. This plan MUST pass the Constitution Check below before any task is
 > executed.
 >
-> **This plan is a Draft blueprint.** It documents *how* the reform would be
-> built if approved; it does not authorize writing code. Every phase is
-> independently shippable, forward-only, and leaves the smoke test green.
+> This is the original design. Check [phase evidence](tasks.md) for actual
+> delivery and changes to the proposed performance write path. Unmerged work
+> remains subject to human review.
 
 ## Parent Spec
 
 - **Spec:** [`./spec.md`](./spec.md)
 - **Feature number:** 004
-- **Status of spec:** **Draft** — human approval required before any phase
-  begins. (Approved is required before implementation of any phase.)
+- **Status of spec:** **Partially implemented** (0, 1 and 2a merged).
 - **Companion review (north-star):** [`../../docs/DOMAIN_MODEL.md`](../../docs/DOMAIN_MODEL.md)
 
 ## Constitution Check

@@ -1,10 +1,20 @@
 # SQCCLIMS
 
-SQCCLIMS is a local research LIMS for semiconductor labs. It manages samples, process records and measurement data. The product goal is to support shared analysis from wafer fabrication to chip testing.
+SQCCLIMS is a local **research LIMS** for semiconductor and materials labs. It combines sample tracking, process routes, measurement files, parsing and visualization on a single workstation using SQLite and local file storage.
 
-## Product design
+## Product and delivery
 
-Start with [product goals](PRODUCT.md) and the [functional requirements and business architecture](FRS.md). See [delivery status](PROJECT_STATUS.md) and the [roadmap](ROADMAP.md) before treating a proposed capability as existing functionality. The [technical architecture](docs/ARCHITECTURE.md) describes the implementation. The [analysis example](docs/ANALYSIS_MODEL.md) illustrates a possible method only.
+The product goal is to give research teams a shared workspace to organize, reuse and analyze data throughout wafer fabrication, process characterization and final chip testing. Teams can compare experimental runs as they progress and relate chip performance to actual Fab parameters and Inline or Offline observations. Current storage and analysis capabilities are described below. The complete Chip-level workflow is still planned.
+
+Start with [product goals](PRODUCT.md), the [product functional requirements](FRS.md), [current status](PROJECT_STATUS.md), [roadmap](ROADMAP.md), [data identity](docs/DATA_DICTIONARY.md) and the [analysis model](docs/ANALYSIS_MODEL.md).
+
+### Delivery and ownership
+
+Read the [management assessment](MANAGEMENT.md) and [active assignments](PROJECT_STATUS.md#active-work). The [verification guide](CONTRIBUTING.md#verification) and [Windows release checklist](packaging/installer/README_INSTALLER.md) describe separate local, integration and release checks. The headline project FRS is the v0.3.4 handoff text. The two-group analysis is illustrative and experimental planning is outside the present scope.
+
+## Integration notes
+
+See [the integration scope](specs/009-integrated-delivery/spec.md). Deploy UI and backend together for migration 009. Review the [process record contract](specs/005-chip-joint-analysis/contracts/api.md) before using older clients. Reading a sample route does not advance it. Existing unbound records are not auto-linked.
 
 ## Start here
 
@@ -24,9 +34,9 @@ Start with [product goals](PRODUCT.md) and the [functional requirements and busi
 - Rules you must follow: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) (the short, distilled version is in [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md) at the repo root).
 - How-to (add an endpoint, add a migration, git conventions): [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - **Every change** → follow the SDD flow: write `specs/NNN-slug/spec.md` (what/why) → `plan.md` (how, with the Constitution Check) → `tasks.md` → implement. Clone [`specs/001-samples/`](specs/001-samples/) as your example. See [`specs/README.md`](specs/README.md).
-- **Small fix** → keep the same SDD flow proportional to the change. Keep `python3 tests/smoke_test.py` green before and after.
+- **Small fix** → use the same SDD flow at the appropriate scope. Run the smoke test before and after. See [verification](CONTRIBUTING.md#verification).
 
-The technical reference describes current behavior. Target definitions and examples are labeled separately. `specs/` is how new features get **specified**; the constitution governs both. If a doc ever disagrees with the code, trust the code and flag the doc.
+`docs/` explains the system **as-built**; `specs/` is how new features get **specified**; the constitution governs both. If a doc ever disagrees with the code, trust the code and flag the doc.
 
 ## What it does
 
@@ -78,6 +88,12 @@ The tree above is a top-level overview; [`docs/Code_Structure.md`](docs/Code_Str
 
 ### Backend
 
+Before starting the server or smoke test, activate a Python 3.11 virtual environment and install the `parsers/` runtime dependencies (matplotlib for charts, openpyxl for XLSX):
+
+```bash
+pip install -r requirements.txt
+```
+
 From the repo root:
 
 ```bash
@@ -87,12 +103,6 @@ python3 server.py --host 127.0.0.1 --port 8000 --data-dir ./data
 ```
 
 On startup the server configures paths, ensures data directories, initializes the SQLite schema, runs pending migrations, and takes a startup backup before serving. It then serves the API under `/api/` and the built SPA for all other routes.
-
-Install the `parsers/` runtime dependencies (matplotlib for charts, openpyxl for XLSX):
-
-```bash
-pip install -r requirements.txt
-```
 
 ### Frontend
 
@@ -122,7 +132,7 @@ Subdirectories: `sample_testing.db` (the SQLite database), `uploads/`, `outputs/
 python3 tests/smoke_test.py        # from the repo root
 ```
 
-Boots the server against a throwaway temp data directory, exercises the key read endpoints plus one create round-trip, and exits non-zero on any regression. Keep it green.
+Boots the server against a throwaway directory and checks API reads, sample writes, measurement attribution, analysis, deletion and concurrency. Exits non-zero on a detected regression. Keep it green.
 
 ## Configuration
 
@@ -170,7 +180,7 @@ unchanged. `LIMS_AUTH_DISABLED=1` hard-forces auth off even if enabled.
 
 ### Spec-Driven Development (SDD)
 
-Use the technical architecture for current behavior, the FRS for product goals, and `specs/` for feature-level implementation plans.
+`docs/` is the **as-built** technical reference; `specs/` is the forward-looking, per-feature **what/why/how** layer, governed by the project constitution.
 
 - [`specs/README.md`](specs/README.md) — the SDD workflow (Spec → Plan → Tasks → Implement) and feature numbering.
 - [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — the project constitution: non-negotiable principles + governance.

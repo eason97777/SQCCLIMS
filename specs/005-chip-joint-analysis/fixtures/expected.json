@@ -1,0 +1,19 @@
+{
+  "source_rows":7,
+  "candidate_chips":5,
+  "complete_chips":4,
+  "excluded_chips":1,
+  "coverage":{"fab":5,"inline":5,"offline":4},
+  "groups":[
+    {"key":"A","chips":2,"wafers":1,"mean":12,"inline_mean":101,"offline_mean":41,"inline_sources":2,"offline_sources":2},
+    {"key":"B","chips":2,"wafers":1,"mean":20,"inline_mean":105,"offline_mean":45,"inline_sources":2,"offline_sources":2}
+  ],
+  "difference_b_minus_a":8,
+  "rows":[
+    {"chip_uid":"C1","run_uid":"R2","value":10,"included":true,"reasons":[]},
+    {"chip_uid":"C2","run_uid":"R1","value":14,"included":true,"reasons":[]},
+    {"chip_uid":"C3","run_uid":"R1","value":18,"included":true,"reasons":[]},
+    {"chip_uid":"C4","run_uid":"R1","value":22,"included":true,"reasons":[]},
+    {"chip_uid":"C5","run_uid":"R1","value":30,"included":false,"reasons":["offline_missing"]}
+  ]
+}

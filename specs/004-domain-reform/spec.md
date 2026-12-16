@@ -4,10 +4,10 @@
 > migrations, contracts) lives in [`plan.md`](./plan.md),
 > [`data-model.md`](./data-model.md), and [`contracts/`](./contracts/).
 >
-> This spec MUST comply with the project
-> [constitution](../../.specify/memory/constitution.md). It is a **forward-looking
-> design blueprint** — a proposal that requires human approval before any code is
-> written. It does not authorize implementation.
+> The original proposal describes the pre-004 baseline. Phases 0, 1 and 2a
+> have landed on main. See [delivery evidence](tasks.md) before picking up work.
+> Remaining design choices still require review. The Chip-level product goal is
+> defined in [PRODUCT.md](../../PRODUCT.md).
 
 ## Metadata
 
@@ -15,13 +15,13 @@
 |-------|-------|
 | Feature name | Domain Model Reform — Sample-Rooted Two-Axis Model |
 | Feature number | 004 |
-| Status | **Draft** |
+| Status | **Partially implemented** (0, 1, 2a merged) |
 | Created | 2026-07-07 |
 | Author | Genevieve Cote |
 
 ## Summary
 
-Today the application exposes a **flat list of top-level "blocks"** — Raw Data,
+Before 004, the application exposed a **flat list of top-level "blocks"** — Raw Data,
 Test Data ("Data Base"), Performance Datasets, Processing, Visualization,
 Characterization — that grew organically. Two problems follow from this. First,
 operators cannot tell *where a thing goes*: a numeric result can live in

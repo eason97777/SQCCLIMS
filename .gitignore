@@ -27,6 +27,7 @@ static/
 
 # === Runtime data — NEVER commit lab data, uploads, outputs, or the DB ===
 data/
+/testdata/
 *.db
 *.sqlite
 *.sqlite3
@@ -48,3 +49,6 @@ history/
 build/
 dist/
 *.spec.bak
+
+/packaging/staging/
+/packaging/output/

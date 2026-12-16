@@ -1,0 +1,6 @@
+sample_ref,wafer_uid,die_code,chip_uid,design,recipe_group,inline_demo_nm,offline_demo_nm
+S1,W1,D01,C1,V1,A,100,40
+S1,W1,D01,C2,V1,A,102,42
+S2,W2,D01,C3,V1,B,104,44
+S2,W2,D02,C4,V1,B,106,46
+S2,W2,D03,C5,V1,B,108,

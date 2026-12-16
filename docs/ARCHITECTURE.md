@@ -1,5 +1,9 @@
 # Architecture
 
+Implementation notes cover the governance checkout, not release status. See [delivery status](../PROJECT_STATUS.md). [FRS](../FRS.md) defines the target business model. Architecture changes still require a scoped plan.
+
+See [identity boundaries](DATA_DICTIONARY.md) and the [proposed Chip analysis](ANALYSIS_MODEL.md). The measurements view (007) exposes manual and parsed numeric values to Analysis. The artifacts view (008) combines raw and performance metadata for listing. Neither establishes Chip identity or physically merges files.
+
 SQCCLIMS's backend is a small, dependency-free Python application organized into clear layers. This document describes those layers, the request lifecycle, the data model, and the cross-cutting infrastructure.
 
 > For a per-module reference (responsibility, key functions, endpoints) see
@@ -93,6 +97,12 @@ samples ─┬─ test_data
 - **characterization_collections / characterization_files** — grouped characterization uploads (images, spectra, reports).
 - **performance_datasets / performance_dataset_files** — performance test datasets and their files.
 
+### Integrated MES step identity
+
+Migration 009 adds mes_record_links associating an individual process record with a sample step. A partial unique index permits one completion per step. Form submission checks the sample, active step, layer and stage and updates the record, link, event and route pointer in one write transaction. Identical retries return the committed record. Stale skips or conflicting submissions return a conflict. Historical records have no inferred link. Review any old auto-completion events separately. Do not infer link identity from a stage name.
+
+The artifacts list now exposes both raw and performance sources, with separate file and detail routes. Numeric Analysis uses the selected parser batches documented below.
+
 ### MES model (`migrations/002`, seeded by `003`)
 
 - **mes_route_templates → mes_route_layers → mes_route_steps** — reusable route definitions (project → layers → steps).
@@ -106,7 +116,8 @@ samples ─┬─ test_data
 ## Infrastructure details
 
 - **SQLite WAL mode.** `connect_db()` opens each connection with `PRAGMA foreign_keys = ON`, `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000` — concurrent reads during writes, with foreign keys enforced.
-- **Startup backups.** `backup_database()` runs once at startup, copying the live DB into `data/backups/sample_testing_<timestamp>.db` via SQLite's online-backup API, retaining the **10** most recent and pruning the rest. Backup failure is logged and never blocks startup.
+- **Startup backups.** `backup_database()` runs once at startup, copying the live DB into `data/backups/sample_testing_<timestamp>.db` via SQLite's online-backup API, retaining the **10** most recent and pruning the rest. Backup failure is logged and never blocks startup. A strong delete, in contrast, stops before mutation if a checked snapshot cannot be made.
+- **Governance changes (007).** The historical measurements view retains every batch. Processing selects successful batches at read time using the source file recorded in the summary. Identifiable files contribute only their latest successful batch. Legacy records with no verified file ID stay separate and are reported. The processing result captures the included batch IDs. No historical migration is rewritten.
 - **Deletion-audit snapshots.** Deletes capture a full row snapshot into `deletion_audit` before removal (see above).
 - **Optional auth.** `auth.py` enforces token auth + RBAC only when `LIMS_AUTH_ENABLED` is truthy (and `LIMS_AUTH_DISABLED` is not). Default is OFF — `authorize()` is a no-op and the API behaves as if auth did not exist. Tokens come from `LIMS_API_TOKENS`; roles are admin/operator/viewer with GET≤operator-write≤admin-delete policy. All env vars are read at call time.
 - **Logging.** `logging_setup.setup_logging()` configures the `sqcclims` logger with a rotating file handler (`data/logs/app.log`, 5 MB × 5) plus stderr; it is idempotent and must run after `configure_paths()`.
