@@ -8,7 +8,7 @@
 - [x] T004 实现交接面板、按样品复用记录。依赖 T002，FR-001 至 003。
 - [x] T005 接入 HTTP 及原始档案范围，组合复测。依赖 T003、T004，AC-001 至 003。
 - [x] T006 独立复核归属、计数、权限和回归。依赖 T005，AC-001 至 003。
-- [ ] T007 更新技术参考、交接与 Unreleased，运行完整门禁。依赖 T006，NFR-001。
+- [x] T007 更新技术参考、交接与 Unreleased，运行完整门禁。依赖 T006，NFR-001。
 
 ## Subagents
 
@@ -53,3 +53,6 @@ T006 · review 独立复核后提出三处意见。修正 EVID3 行，恢复 CHI
 - React 内存路由加临时 DOM 替身验证交互。以 A/01、A/02、B/01 为样品，只给 B/01 留未绑定记录。打开 /?project=A&sample=01，展开 A/01 数值和表征，应能看到 0 nm 和原名。加入项目 B 再选待核对，只余 B/01。故意给 B 返回 A 的数据时提示不符。重置恢复 3 项。档案地址首请求带样品条件，重复编号、无效编号和已删除样品不显示其他样品。仍需真实浏览器回放。
 - frontend 下 npm run build 通过（主包大于 500 kB 提示），npm run lint:check 22 个已有错误，新增 0。python3 scripts/release.py check、迁移历史 --migration-base 0a32a89、跟踪文件及暂存差异检查通过。
 - 阻塞在真实 TCP 验证。python3 tests/smoke_test.py 与 python3 scripts/verify.py 均在 free_port 绑定本地端口收到 PermissionError。临时内存传输替代后 51 项冒烟通过，未覆盖 TCP 和进程启动。允许监听的环境复跑上述两条命令后再转待评审。未验证远端 CI、Windows 和生产实验数据。撤回前后端版本即可停用本次只读入口，无数据迁移。
+
+
+2026-12-17 更新。上述早期 TCP 阻塞已在 014 整合树解除，正式检查和浏览器测试记录见[验证报告](../../docs/VERIFICATION.md)。

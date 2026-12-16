@@ -140,3 +140,9 @@ Forward-only and checksum-guarded (`app/migrations.py`, files in `migrations/`):
 - New schema changes belong in migration files, not in `init_db()` (which holds the historical baseline and compatibility logic).
 
 See `migrations/README.md` for the full migration rulebook.
+
+## Executable sample routes and evidence (014)
+
+The process page loads a specific sample's MES steps. A library method is a versioned definition. A route contains ordered occurrences with separate IDs, planned inputs and physical targets. Actual values stay in process_records. Completion, linkage and advancement share one write transaction. The editor preserves the completed prefix and draft identity. It archives before/after revisions and checks the reviewed revision on new flow writes. Historical research plans are importable. A separately recorded past operation does not advance a live route.
+
+The reports and history readers use actual timestamps and explicit Chip sets. The layout library stores definitions independently of samples. The bound sample gets its own version and sites. Observation revisions and linked results retain source identities. Stage and final reports save inputs, rule versions and exclusion reasons separately. See [014](../specs/014-lab-delivery/plan.md) and the [traceability matrix](../TRACEABILITY.md).

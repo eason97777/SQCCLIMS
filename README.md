@@ -2,9 +2,11 @@
 
 SQCCLIMS is a local **research LIMS** for semiconductor and materials labs. It combines sample tracking, process routes, measurement files, parsing and visualization on a single workstation using SQLite and local file storage.
 
+[014 验收指南](docs/ACCEPTANCE.md) · [需求追踪矩阵](TRACEABILITY.md) · [自动化与审查](docs/VERIFICATION.md)
+
 ## Product and delivery
 
-The product goal is to give research teams a shared workspace to organize, reuse and analyze data throughout wafer fabrication, process characterization and final chip testing. Teams can compare experimental runs as they progress and relate chip performance to actual Fab parameters and Inline or Offline observations. Current storage and analysis capabilities are described below. The [research workflow demo](specs/013-research-workflows/acceptance.md) uses explicit sample, chip and evidence mappings with synthetic measurements. Laboratory acceptance is pending.
+The product goal is to give research teams a shared workspace to organize, reuse and analyze data throughout wafer fabrication, process characterization and final chip testing. Teams can compare experimental runs as they progress and relate chip performance to actual Fab parameters and Inline or Offline observations. Current storage and analysis capabilities are described below. The [research workflow demo](docs/ACCEPTANCE.md) uses explicit sample, chip and evidence mappings with synthetic measurements. Laboratory acceptance is pending.
 
 Start with [product goals](PRODUCT.md), the [product functional requirements](FRS.md), [current status](PROJECT_STATUS.md), [roadmap](ROADMAP.md), [data identity](docs/DATA_DICTIONARY.md) and the [analysis model](docs/ANALYSIS_MODEL.md).
 
@@ -14,11 +16,11 @@ Read the [management assessment](MANAGEMENT.md) and [active assignments](PROJECT
 
 ## Research workflows
 
-The dashboard links to sample history, layout and characterization, measurements, Chip runs and reports. See [the walkthrough](specs/013-research-workflows/acceptance.md) and [contract](specs/013-research-workflows/contracts/api.md). After building the frontend, create an isolated example with `python3 scripts/create_research_demo.py demo-data` in a fresh checkout. Use a new directory outside the repository for local work. Run the server with that same directory.
+The dashboard links to sample history, layout and characterization, measurements, Chip runs and reports. See [the walkthrough](docs/ACCEPTANCE.md) and [contract](specs/013-research-workflows/contracts/api.md). After building the frontend, create an isolated example with `python3 scripts/create_research_demo.py demo-data` in a fresh checkout. Use a new directory outside the repository for local work. Run the server with that same directory.
 
 ## Integration notes
 
-See [the integration scope](specs/009-integrated-delivery/spec.md). Deploy UI and backend together for migration 009. Review the [process record contract](specs/005-chip-joint-analysis/contracts/api.md) before using older clients. Reading a sample route does not advance it. Existing unbound records are not auto-linked.
+See [the integration scope](specs/009-integrated-delivery/spec.md). Deploy UI and backend together through migration 023. Validate backup and restoration on an isolated copy before upgrading any working database. Review the [process record contract](specs/005-chip-joint-analysis/contracts/api.md) before using older clients. Reading a sample route does not advance it. Existing unbound records are not auto-linked.
 
 ## Start here
 

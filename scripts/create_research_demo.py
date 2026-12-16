@@ -75,6 +75,10 @@ def create(target):
     for index, code in enumerate(("DEMO-A", "DEMO-B")):
         sid = samples.create_sample(dict(sample_code=code, name="模拟片", batch="01", category="CD"))["id"]
         ids.append(sid)
+        template = mes.create_mes_route_template(dict(project_code=code, route_name="模拟工艺路线"))
+        layer = mes.create_mes_route_layer(template["id"], dict(layer_name="L1"))["layers"][0]
+        for stage in ("光刻","检测"):
+            mes.create_mes_route_step(layer["id"],dict(step_name=stage,default_instruction="演示标准表单"))
         data = dict(sample_id=sid, operator="模拟数据")
         history.add_history(dict(data, action="profile", expected_revision=0, physical_uid=code + "-W1",
                                  purpose="合成线宽分布对照", batch_ref="BATCH-01", design="DEMO-V1", owner="模拟组", kind="wafer"))

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 014 makes sample-specific MES routes executable from the process library, including versioned methods, multiple Chip targets, draft protection, rework and time backfill. Adds reusable layouts, measurement links, report comparison and reviewed deletion dependencies. Ship frontend and backend together through migration 023. See the [acceptance guide](docs/ACCEPTANCE.md).
+
 - Add versioned research history, sample-specific layouts, explicit evidence, reviewed Chip CSV imports and stage or Chip report snapshots. Include a [synthetic walkthrough](specs/013-research-workflows/acceptance.md).
 - Upgrade client and backend together for migrations 010–014. Strong deletes check the reviewed impact digest. Measurement processing separates units. New performance uploads require a test type and characterization collections require a category.
 

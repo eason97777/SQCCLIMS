@@ -63,3 +63,8 @@ Plain-language definitions of the domain and technical terms used in SQCCLIMS. E
 **TypeScript** — JavaScript with static types, catching type errors at build time. The SQCCLIMS frontend is written in TypeScript.
 
 **Vite** — a fast frontend build tool and dev server. SQCCLIMS uses it to run the dev server (`npm run dev`) and produce the production build (`npm run build` → `frontend/dist`).
+
+- **工艺库 / Instance**　可复用的标准表单和版本化自定义方法。
+- **样品 Flow**　每个样品自己的有序工步实例，每次重复独立编号；已确认的执行履历与计划分开。
+- **工步作用对象**　样品共同，或明确选择的一颗或多颗 Chip。
+- **重挂解析来源**　保留轮次和结果身份，以复核依据对照同一原件与序号的新解析版本。

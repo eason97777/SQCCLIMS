@@ -265,3 +265,15 @@ python3 scripts/restore_file.py --sha <hash> --out file.bin  # restore by hash
 python3 scripts/restore_file.py --name results.csv           # restore by filename
 ```
 
+
+### 014 additional deletion dependencies
+
+| Entity | Tier | Effect and recovery |
+|---|---|---|
+| mes_flow_revisions and actual target sets | via sample | Sample cascade includes revision IDs in the preview fingerprint. Reordering retains removed step identities. |
+| sample_relations | via either sample | Preview identifies both sides. The relation history cascades, the other sample remains. |
+| layout_library and metric_definitions | immutable versions | No independent delete route. Layout use copies definitions. Reports retain metric versions. |
+| chip_result_revisions | via result | Preserve preimages and reasons until the reviewed source cascade. Include revisions and last remaining run in the preview. |
+| processing_results | via known input | Preview, audit and remove results linked to the affected samples, numeric records or parse batches. Old missing identities cannot be reconstructed. |
+
+Test deletion, backup and restore on a copy. For production upgrades stop writes, retain the complete old DB, files, independent archive and previous executable before startup. Test migrations on an isolated copy. Restore matching DB and files together for rollback and retain the newer copy for reconciliation. Never downgrade by editing migration SQL.

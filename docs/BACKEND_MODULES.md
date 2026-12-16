@@ -325,3 +325,10 @@ regression. Keep it green.
 
 See the canonical [Configuration table](../README.md#configuration) in `README.md`.
 Enabling auth: see the canonical [Enabling auth](../README.md#enabling-auth) section in `README.md`.
+
+## 014 integrated routes
+
+- `mes.get_sample_flow` and `mes.save_sample_flow` serve GET/POST /api/sample-flow. `process_records.save_process_record` handles actual forms, step identity and replay. Step time backfill requires a reviewed revision and a reason.
+- `history` provides profile, relation, method and metric versions, legacy plans, ad hoc operations and as-of queries. `spatial` adds GET/POST /api/layout-library and sample-level map corrections.
+- `chips.link_result` accepts POST /api/chips/{id}/results for an existing measurement. A new version of the same source requires an explicit recheck. `reports` supports method and scope selection, traceable evidence, location requirements and snapshot comparisons.
+- [Request fields](../specs/014-lab-delivery/contracts/flow.md) and [schema](../specs/014-lab-delivery/data-model.md) cover the additions. The main server can start without plotting packages. Install requirements.txt to run visualizations.
