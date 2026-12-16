@@ -1,6 +1,10 @@
 # SQCCLIMS
 
-SQCCLIMS is a locally-run **LIMS/MES** for a semiconductor / materials sample-testing lab. It runs as a single desktop-grade web application that keeps sample tracking, process records, MES process routes, raw measurement data, parsing, and visualization together in one local SQLite store — no cloud, no external services.
+SQCCLIMS is a local research LIMS for semiconductor labs. It manages samples, process records and measurement data. The product goal is to support shared analysis from wafer fabrication to chip testing.
+
+## Product design
+
+Start with [product goals](PRODUCT.md) and the [functional requirements and business architecture](FRS.md). See [delivery status](PROJECT_STATUS.md) and the [roadmap](ROADMAP.md) before treating a proposed capability as existing functionality. The [technical architecture](docs/ARCHITECTURE.md) describes the implementation. The [analysis example](docs/ANALYSIS_MODEL.md) illustrates a possible method only.
 
 ## Start here
 
@@ -19,10 +23,10 @@ SQCCLIMS is a locally-run **LIMS/MES** for a semiconductor / materials sample-te
 
 - Rules you must follow: [`.specify/memory/constitution.md`](.specify/memory/constitution.md) (the short, distilled version is in [`CLAUDE.md`](CLAUDE.md) / [`AGENTS.md`](AGENTS.md) at the repo root).
 - How-to (add an endpoint, add a migration, git conventions): [`CONTRIBUTING.md`](CONTRIBUTING.md).
-- **Non-trivial feature** → follow the SDD flow: write `specs/NNN-slug/spec.md` (what/why) → `plan.md` (how, with the Constitution Check) → `tasks.md` → implement. Clone [`specs/001-samples/`](specs/001-samples/) as your example. See [`specs/README.md`](specs/README.md).
-- **Small fix** → skip the spec; just respect the constitution and keep `python3 tests/smoke_test.py` green before and after.
+- **Every change** → follow the SDD flow: write `specs/NNN-slug/spec.md` (what/why) → `plan.md` (how, with the Constitution Check) → `tasks.md` → implement. Clone [`specs/001-samples/`](specs/001-samples/) as your example. See [`specs/README.md`](specs/README.md).
+- **Small fix** → keep the same SDD flow proportional to the change. Keep `python3 tests/smoke_test.py` green before and after.
 
-`docs/` explains the system **as-built**; `specs/` is how new features get **specified**; the constitution governs both. If a doc ever disagrees with the code, trust the code and flag the doc.
+The technical reference describes current behavior. Target definitions and examples are labeled separately. `specs/` is how new features get **specified**; the constitution governs both. If a doc ever disagrees with the code, trust the code and flag the doc.
 
 ## What it does
 
@@ -166,7 +170,7 @@ unchanged. `LIMS_AUTH_DISABLED=1` hard-forces auth off even if enabled.
 
 ### Spec-Driven Development (SDD)
 
-`docs/` is the **as-built** technical reference; `specs/` is the forward-looking, per-feature **what/why/how** layer, governed by the project constitution.
+Use the technical architecture for current behavior, the FRS for product goals, and `specs/` for feature-level implementation plans.
 
 - [`specs/README.md`](specs/README.md) — the SDD workflow (Spec → Plan → Tasks → Implement) and feature numbering.
 - [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — the project constitution: non-negotiable principles + governance.

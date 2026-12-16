@@ -83,12 +83,12 @@ When in doubt about format or altitude, match these.
 
 ## Relationship to `docs/`
 
-There are two documentation layers, and they do not overlap:
+Use [PRODUCT.md](../PRODUCT.md) and [FRS.md](../FRS.md) for product scope and [PROJECT_STATUS.md](../PROJECT_STATUS.md) for delivery evidence. The dictionary distinguishes current and proposed identities. The analysis example and decision register are design references.
 
 | Layer | Question it answers | Audience |
 |-------|---------------------|----------|
 | **`specs/`** (this dir) | *What/why/how* for a feature, **forward-looking** | whoever is building the next change |
-| [`docs/`](../docs/) | *How the system is built today*, **as-built reference** | anyone reading the current system |
+| [Technical architecture](../docs/ARCHITECTURE.md) | *How the system is built today*, **as-built reference** | anyone reading the current system |
 
 Specs **cross-link** to `docs/` rather than duplicating it. The key references:
 

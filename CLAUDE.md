@@ -8,6 +8,7 @@ Any feature or change MUST follow the **Spec-Driven Development (SDD)** flow. Do
 
 1. **Read the rules first:** [`.specify/memory/constitution.md`](.specify/memory/constitution.md) — the 11 Articles. They are non-negotiable.
 2. **Follow the flow:** [`specs/README.md`](specs/README.md) — Spec → Plan → Tasks → Implement.
+3. **Check the product baseline:** [PRODUCT.md](PRODUCT.md), [FRS.md](FRS.md), [PROJECT_STATUS.md](PROJECT_STATUS.md) and [ROADMAP.md](ROADMAP.md). Consult the [decision log](docs/decisions/README.md) before treating an analysis example as a requirement.
 
 Every `spec.md`, `plan.md`, and `tasks.md` MUST comply with the constitution, and every `plan.md` carries a Constitution Check table proving it.
 
