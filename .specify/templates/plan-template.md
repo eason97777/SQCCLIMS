@@ -127,5 +127,6 @@
 > test covers.
 
 - Baseline: run `python3 tests/smoke_test.py` before changes.
+- For each critical behavior, link [product FR and spec AC] to [test path, command, expected failure before implementation and passing condition]. Omit this TDD step for documentation-only work.
 - New coverage: [endpoints/cases added to the smoke test] — covers [AC-00x].
 - Manual checks: [if any].

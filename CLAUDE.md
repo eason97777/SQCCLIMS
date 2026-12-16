@@ -1,6 +1,6 @@
 # SQCCLIMS — AI agent entrypoint
 
-**SQCCLIMS** = a stdlib-only Python LIMS backend (`http.server` + `sqlite3`, no web framework/ORM) plus a React/TypeScript frontend. A single-workstation lab tool for semiconductor sample quality control.
+**SQCCLIMS** = a stdlib-only Python LIMS backend (`http.server` + `sqlite3`, no web framework/ORM) plus a React/TypeScript frontend. The current implementation runs on one workstation. See PRODUCT.md for the lab-wide target.
 
 ## STOP — read before changing code
 
@@ -14,7 +14,9 @@ Every `spec.md`, `plan.md`, and `tasks.md` MUST comply with the constitution, an
 
 ## Handoff and ownership
 
-Read the [active assignments](PROJECT_STATUS.md#active-work) and [management assessment](MANAGEMENT.md) before claiming work. Check `python3 scripts/work_status.py` in a checkout with local main. Coordinate shared paths and migration numbers before integration. A collision report is not permission to modify another branch. Keep a single owner per branch. Use the handoff fields in PROJECT_STATUS.md, record explicit exclusions, and separate product rules from examples. Experimental planning, deployment sizing and unapproved analysis algorithms are outside this scope.
+For project takeover, resumption, task selection or milestone review, use the [sqcclims-lead workflow](.agents/skills/sqcclims-lead/SKILL.md). One Codex lead owns scheduling, implementation, verification and handoff. Work serially by default. Delegate only independent read-only checks when explicitly requested. Status inquiries stay read-only.
+
+Before claiming work read the [active assignments](PROJECT_STATUS.md#active-work) and [lead handbook](MANAGEMENT.md). Run `python3 scripts/work_status.py` and `python3 scripts/lead.py` in a checkout with local main. Reconcile Git evidence and uncommitted work across worktrees before resuming or selecting a candidate. Coordinate shared paths and migration numbers before integration. A collision report is not permission to modify another branch. Keep a single owner per branch. Use the handoff fields in PROJECT_STATUS.md, record explicit exclusions, and separate product rules from examples. Experimental planning, deployment sizing and unapproved analysis algorithms are outside this scope.
 
 ## Start a new feature (recipe)
 
@@ -44,6 +46,10 @@ We use **GitHub Flow**. `main` is always deployable — **never commit to or pus
 - **Never rewrite history without explicit confirmation.** No `push --force`, `reset --hard`, rebase, or other history-rewriting command unless the human asks for it in that moment.
 
 The full loop (branch → commit → PR → review → squash-merge) is documented for humans in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Test-driven development within SDD
+
+For critical business changes, follow the [TDD cycle](MANAGEMENT.md#关键业务改动的-tdd) before implementing each behavior. Record the failing test, cause and passing rerun in the feature tasks. Documentation-only changes skip TDD and retain all existing verification gates.
 
 ## Green light
 

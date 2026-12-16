@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 010 adds a repository Codex lead workflow with a read-only task summary and test-first evidence for critical business changes.
+
 - Integrate the 004 artifact list and legacy performance redirects with the 008 architecture baseline.
 - Bind submitted process records to actual MES sample steps. Roll out the UI and API together. Existing route clients must send sample_step_id for records and expected_sample_step_id for skip. No inferred historical links. Add oxidation entry and read-only route lookup.
 

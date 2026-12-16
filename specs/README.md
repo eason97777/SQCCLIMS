@@ -34,7 +34,7 @@ carries a Constitution Check that proves it.
 3. **Tasks** (`tasks.md`) — an ordered, checkboxed task list derived from the
    plan, grouped by phase (Data → Feature → HTTP → Frontend → Tests → Docs),
    each task referencing the FR it satisfies and its dependencies.
-4. **Implement** — execute tasks in dependency order. A change is done only when
+4. **Implement** — execute tasks in dependency order. For each critical business change, follow the [TDD cycle](../MANAGEMENT.md#关键业务改动的-tdd) within the implementation task. Write and run the test before changing the behavior. Record the failure reason, minimal fix and rerun in `tasks.md`. Documentation-only changes skip TDD. A change is done only when
    `python3 tests/smoke_test.py` is green (constitution Article IX).
 
 ## Directory layout
@@ -87,7 +87,7 @@ When in doubt about format or altitude, match these.
 
 ## Relationship to `docs/`
 
-The product boundary is defined in [FRS](../FRS.md). Check [delivery status](../PROJECT_STATUS.md) and the current checkout before treating a design as shipped. The architecture and backend references describe implementations. The data dictionary separates current and proposed identities. ANALYSIS_MODEL is an illustrative example, not a release requirement. Specifications 001–003 document historical behavior, 004 is partially delivered, 005 M1 is integrated, later 005 phases remain proposals, and 006–009 track governance, architecture and integration. Use [the assessment](../MANAGEMENT.md) to check pending work.
+The product boundary is defined in [FRS](../FRS.md). Check [delivery status](../PROJECT_STATUS.md) and the current checkout before treating a design as shipped. The architecture and backend references describe implementations. The data dictionary separates current and proposed identities. ANALYSIS_MODEL is an illustrative example, not a release requirement. Specifications 001–003 document historical behavior, 004 is partially delivered, 005 M1 is integrated, later 005 phases remain proposals, and 006–009 track governance, architecture and integration. See [010](010-codex-lead/spec.md) and [the lead handbook](../MANAGEMENT.md) for cross-session handoff.
 
 Specs **cross-link** to `docs/` rather than duplicating it. The key references:
 

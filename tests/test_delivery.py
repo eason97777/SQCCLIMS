@@ -6,50 +6,55 @@ import tempfile
 import unittest
 
 from scripts import release, work_status
+from scripts.lead import summary, validate_board
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def validate_board(text):
-    rows = text.split("## Active work", 1)[1].split("###", 1)[0]
-    items = {}
-    owners = {}
-    for line in rows.splitlines():
-        if not re.match(r"^\| [A-Z]", line):
-            continue
-        key, state, owner, branch, needs, evidence, next_step = (
-            part.strip() for part in line.strip("|").split("|")
-        )
-        if key in items or not all((owner, branch, needs, evidence, next_step)):
-            raise ValueError(f"Duplicate task or empty handoff field: {key}")
-        if state not in {"执行中", "阻塞", "待确认", "待评审", "已合入"}:
-            raise ValueError(f"Unknown state: {state}")
-        if state in {"执行中", "阻塞", "待评审"}:
-            if branch in {"-", "main"} or owner == "待认领" or owners.setdefault(branch, owner) != owner:
-                raise ValueError(f"Check branch and owner: {key}")
-        if state == "已合入" and not re.search(r"\b[0-9a-f]{7,40}\b", evidence):
-            raise ValueError(f"Missing merge evidence: {key}")
-        items[key] = set() if needs == "-" else set(needs.split(","))
-    if not items:
-        raise ValueError("No assignments found")
-    done = set()
-    while len(done) < len(items):
-        ready = {k for k, deps in items.items() if deps <= done} - done
-        if not ready:
-            raise ValueError(f"Missing or cyclic dependencies: {sorted(set(items) - done)}")
-        done.update(ready)
 
 
 class HandoffTests(unittest.TestCase):
     def test_active_assignments(self):
         board = (ROOT / "PROJECT_STATUS.md").read_text(encoding="utf-8")
-        validate_board(board)
+        items = validate_board(board)
+        frs = (ROOT / "FRS.md").read_text(encoding="utf-8")
+        modules = re.findall(r"^\| \*\*FR-(\d+) ", frs, re.M)
+        cases = frs.split("## 附录 C", 1)[1].split("## 附录 D", 1)[0]
+        scenarios = set(re.findall(r"^\| ([A-Z]) ", cases, re.M))
+        assigned = []
+        mapped = set()
+        for key, scope in re.findall(r"^\| ([A-Z0-9_-]+) \| (FR-[^|]+)\|", board, re.M):
+            assigned.extend(re.findall(r"FR-(\d+)", scope))
+            case_list = re.search(r"产品场景 ([A-Z](?:、[A-Z])*)", items[key].evidence)
+            self.assertIsNotNone(case_list, key)
+            mapped.update(case_list[1].split("、"))
+        self.assertCountEqual(assigned, modules)
+        self.assertEqual(mapped, scenarios)
 
     def test_bad_handoffs_are_rejected(self):
         valid = "## Active work\n| A | 执行中 | A1 | feat/demo | - | input | review |\n"
-        for invalid in (valid + "| B | 执行中 | A2 | feat/demo | - | input | review |",
+        for invalid in (valid + "| B | 待评审 | A2 | feat/demo | - | input | review |",
                         valid.replace("| - |", "| MISSING |"), valid.replace("| - |", "| A |"),
                         valid.replace("执行中", "已合入")):
+            with self.assertRaises(ValueError):
+                validate_board(invalid)
+
+    def test_resume_before_candidates(self):
+        board = """## Active work
+| A | 可认领 | 待认领 | - | B | scope | audit |
+| B | 待确认 | 待认领 | - | - | D01 | confirm |
+| C | 可认领 | 待认领 | - | - | scope | check |
+| D | 执行中 | Lead | feat/resume | - | scope | continue |
+"""
+        lines = list(summary(validate_board(board)))
+        self.assertTrue(lines[0].startswith("执行中 D "))
+        self.assertTrue(lines[1].startswith("待确认 B "))
+        self.assertIn("前置未合入 B", lines[2])
+        self.assertTrue(lines[3].startswith("可认领 C "))
+        merged = board.replace("待确认", "已合入").replace("D01", "abc1234")
+        self.assertTrue(list(summary(validate_board(merged)))[1].startswith("可认领 A "))
+        for invalid in (board.replace("可认领 | 待认领 | - | B", "待评审 | Lead | feat/a | B"),
+                        board.replace("可认领 | 待认领 | - | -", "执行中 | Lead | feat/c | -"),
+                        board.replace("D | 执行中", "d | 执行中"),
+                        board.replace("待确认", "approved"), board.replace(" | confirm", "")):
             with self.assertRaises(ValueError):
                 validate_board(invalid)
 

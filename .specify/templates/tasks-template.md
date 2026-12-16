@@ -11,6 +11,22 @@
 > can run in parallel with `[P]`. Keep the standard phase order below; add or
 > remove phases only if the feature genuinely needs it.
 
+## Before changes
+
+- [ ] Run `python3 tests/smoke_test.py` before edits and record the baseline result. *(Article IX)*
+
+## TDD evidence for critical business changes
+
+> Repeat this row for each changed critical behavior, alongside its implementation task.
+> Run the test before changing production behavior, even for tasks in Phase 1.
+> Environment or fixture failures do not count. If the test already passes, check
+> coverage and document existing behavior or add a reproducing case.
+> Documentation-only changes skip this section and keep both smoke runs.
+
+| Task / product FR / spec AC | Test path and command | Before implementation | Minimal change and rerun | After refactoring |
+|---|---|---|---|---|
+| Txxx / FR-xx.x / AC-xxx | [repeatable test] | [expected, actual, failure cause] | [fix and result of same test] | [related checks and results] |
+
 ## Phase 1 — Data Layer (migrations & schema)
 
 > New/changed tables, columns, indexes via a **new** `migrations/NNN_*.sql`
@@ -46,13 +62,13 @@
 - [ ] T011 [P] Build/extend the page or component in `frontend/src/pages/[Page].tsx`. *(FR-00x, depends on T010)*
 - [ ] T012 [P] For Strong-tier deletes, wire the cascade-preview dialog before confirming (Article IV). *(depends on T010)*
 
-## Phase 5 — Tests
+## Phase 5 — Regression and acceptance
 
 > The smoke test is the green-light oracle (Article IX).
 
-- [ ] T013 Capture a baseline: run `python3 tests/smoke_test.py` before changes (recorded earlier in the plan). *(Article IX)*
-- [ ] T014 Extend `tests/smoke_test.py` to cover the new/changed endpoints and acceptance criteria. *(AC-00x, depends on T008)*
-- [ ] T015 Run the full smoke test and confirm it is green. *(depends on T014)*
+- [ ] T013 Review TDD evidence against each applicable acceptance criterion. Confirm the assertions cover the requested behavior and retain regression tests. Skip this item for documentation-only changes.
+- [ ] T014 Confirm `tests/smoke_test.py` was extended for all new or changed endpoints and applicable acceptance criteria. *(AC-00x, depends on T008)*
+- [ ] T015 Run `python3 scripts/verify.py` including the full smoke test and record results. *(depends on applicable T013–T014)*
 
 ## Phase 6 — Docs
 
