@@ -1,0 +1,18 @@
+{
+  "synthetic": true,
+  "runs": 1,
+  "versions_if_both_modes": 2,
+  "external_numeric_fields": 14,
+  "dips": {
+    "Dip01": {
+      "single_photon_Qi": 86476.0865434775,
+      "coverage": "extrapolated",
+      "points": 13
+    },
+    "Dip02": {
+      "single_photon_Qi": 150106.24948482597,
+      "coverage": "interpolated",
+      "points": 13
+    }
+  }
+}

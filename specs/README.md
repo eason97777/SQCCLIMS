@@ -14,6 +14,10 @@ carries a Constitution Check that proves it.
 
 [PRODUCT.md](../PRODUCT.md) defines the research goal. [FRS.md](../FRS.md) describes shared business behavior and end-to-end acceptance across the product. Use qualified references such as product FR-09.3 and scenario D alongside the feature’s own requirement IDs. Each feature spec records its scope, omissions and acceptance criteria. Its plan owns design decisions. A pilot fixture never silently sets lab policy.
 
+## 谐振腔专项
+
+[015 谐振腔原始数据与拟合分析](015-resonator-fit-import/README.md) 对应产品 FR-10.5 和场景 J。包含两种解析模式、数据契约、合成原始扫描与本地实样核对方法。
+
 ## The SDD workflow
 
 ```

@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "temperature_K": 0.015,
+  "frequency_unit": "Hz",
+  "power_unit": "dBm",
+  "attenuation_dB": 90,
+  "photon_relation": "n = 2 * 10**((power_dBm-90-30)/10) * Ql**2 / (2*pi*h*f0**2*Qc)",
+  "response": "ideal notch, real coupling, zero phase and delay"
+}
